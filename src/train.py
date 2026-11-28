@@ -111,18 +111,17 @@ def train(
         (default: GP prior from `src/prior.py`)
     :param decoder: optional decoder factory `decoder(ninp, nhid, n_out)` (not part of the config)
     :param scheduler: factory `scheduler(optimizer, warmup_epochs, epochs)`, stepped once per epoch
-    :param checkpoint_fn: optional `checkpoint_fn(epoch, model, total_loss, total_positional_losses)`, called
+    :param checkpoint_fn: optional `checkpoint_fn(epoch, model, total_loss)`, called
         after every `config.training.checkpoint_every` epochs except the last one (the returned model is final)
     :param epoch_fn: optional `epoch_fn(epoch, metrics)` called after every epoch, e.g. `TensorBoardLogger.log_epoch`;
-        `metrics`: `loss`, `positional_losses` (list, nan = position not sampled), `lr`, `epoch_time`,
-        `data_time`, `step_time`, `forward_time` (the last three: of the last batch), and `gp_benchmark`
+        `metrics`: `loss`, `lr`, `epoch_time`, `data_time`, `step_time`, `forward_time` (the last three: of the last batch), and `gp_benchmark`
         (results of `src.gp_benchmark.evaluate`) in the epochs in which `config.training.gp_benchmark` is evaluated
     :param state_fn: optional `state_fn(epoch, state)` called after every epoch with the full training state
-        (`epoch`, `model`, `optimizer`, `scheduler`, `rng`, `total_loss`, `total_positional_losses`); the CLI
+        (`epoch`, `model`, `optimizer`, `scheduler`, `rng`, `total_loss`); the CLI
         saves it as `checkpoints/last.pt` (see `save_training_state`)
     :param resume_state: such a state (with the same `config`) to continue training after its `epoch`; the
         continuation is identical to an uninterrupted run up to non-deterministic GPU/MPS kernels
-    :return: (mean loss of the last epoch, mean loss per single_eval_pos of the last epoch, model on CPU)
+    :return: (mean loss of the last epoch, model on CPU)
     """
     config = config or TrainConfig()
     config_from_dict(config_to_dict(config))  # re-check all constraints (incl. cross-section) after in-place edits
@@ -181,7 +180,7 @@ def train(
     optimizer = torch.optim.Adam(model.parameters(), lr=lr)
     scheduler = scheduler(optimizer, o.warmup_epochs, epochs)
 
-    start_epoch, total_loss, total_positional_losses = 1, float('inf'), None
+    start_epoch, total_loss = 1, float('inf')
     if resume_state is not None:
         # After building the model and the prior (which consume random numbers), so the RNG state is the saved one.
         model.load_state_dict(resume_state['model'])
@@ -189,14 +188,12 @@ def train(
         scheduler.load_state_dict(resume_state['scheduler'])
         set_rng_state(resume_state['rng'])
         start_epoch = resume_state['epoch'] + 1
-        total_loss, total_positional_losses = resume_state['total_loss'], resume_state['total_positional_losses']
+        total_loss = resume_state['total_loss']
         print(f'Resuming after epoch {resume_state["epoch"]}')
 
     def train_epoch():
         model.train()
         total_loss = 0.
-        total_positional_losses = torch.zeros(bptt)
-        total_positional_losses_recorded = torch.zeros(bptt)
         before_get_batch = time.time()
         assert len(dl) % aggregate_k_gradients == 0, \
             'Please set the number of steps per epoch s.t. `aggregate_k_gradients` divides it.'
@@ -225,18 +222,14 @@ def train(
             step_time = time.time() - before_forward
 
             total_loss += loss.item()
-            total_positional_losses[single_eval_pos] += loss.item()
-            total_positional_losses_recorded[single_eval_pos] += 1
 
             before_get_batch = time.time()
 
-        # positions that were never sampled in this epoch are nan
-        positional_losses = (total_positional_losses / total_positional_losses_recorded).tolist()
-        return total_loss / steps_per_epoch, positional_losses, time_to_get_batch, forward_time, step_time
+        return total_loss / steps_per_epoch, time_to_get_batch, forward_time, step_time
 
     for epoch in range(start_epoch, epochs + 1):
         epoch_start_time = time.time()
-        total_loss, total_positional_losses, time_to_get_batch, forward_time, step_time = train_epoch()
+        total_loss, time_to_get_batch, forward_time, step_time = train_epoch()
         epoch_time = time.time() - epoch_start_time
         lr_epoch = scheduler.get_last_lr()[0]
 
@@ -244,12 +237,12 @@ def train(
             print('-' * 89)
             print(
                 f'| end of epoch {epoch:3d} | time: {epoch_time:5.2f}s | mean loss {total_loss:5.2f} | '
-                f"pos losses {','.join([f'{l:5.2f}' for l in total_positional_losses])}, lr {lr_epoch}"
+                f'lr {lr_epoch}'
                 f' data time {time_to_get_batch:5.2f} step time {step_time:5.2f}'
                 f' forward time {forward_time:5.2f}')
             print('-' * 89)
 
-        metrics = {'loss': total_loss, 'positional_losses': total_positional_losses, 'lr': lr_epoch,
+        metrics = {'loss': total_loss, 'lr': lr_epoch,
                    'epoch_time': epoch_time, 'data_time': time_to_get_batch, 'step_time': step_time,
                    'forward_time': forward_time}
         if t.gp_benchmark is not None and (epoch % (t.gp_benchmark_every or epochs) == 0 or epoch == epochs):
@@ -267,7 +260,7 @@ def train(
 
         checkpoint_every = t.checkpoint_every or epochs
         if checkpoint_fn is not None and epoch % checkpoint_every == 0 and epoch < epochs:
-            checkpoint_fn(epoch, model, total_loss, total_positional_losses)
+            checkpoint_fn(epoch, model, total_loss)
 
         if state_fn is not None:
             state_fn(epoch, {'epoch': epoch,
@@ -275,10 +268,9 @@ def train(
                              'optimizer': optimizer.state_dict(),
                              'scheduler': scheduler.state_dict(),
                              'rng': get_rng_state(),
-                             'total_loss': total_loss,
-                             'total_positional_losses': total_positional_losses})
+                             'total_loss': total_loss})
 
-    return total_loss, total_positional_losses, model.to('cpu')
+    return total_loss, model.to('cpu')
 
 
 def run_metadata():
@@ -351,9 +343,6 @@ class TensorBoardLogger:
     def log_epoch(self, epoch, metrics):
         w = self.writer
         w.add_scalar('loss/mean', metrics['loss'], epoch)
-        for pos, loss in enumerate(metrics['positional_losses']):
-            if loss == loss:  # skip nan (context size not sampled in this epoch)
-                w.add_scalar(f'loss_by_context_size/{pos:04d}', loss, epoch)
         w.add_scalar('optim/lr', metrics['lr'], epoch)
         for name in ('epoch_time', 'data_time', 'step_time', 'forward_time'):
             w.add_scalar(f'time/{name}', metrics[name], epoch)
@@ -387,11 +376,10 @@ def save_checkpoint(path, config, model, metadata):
                 'metadata': metadata}, path)
 
 
-def save_intermediate_checkpoint(output_dir, config, metadata, epoch, model, total_loss, total_positional_losses):
+def save_intermediate_checkpoint(output_dir, config, metadata, epoch, model, total_loss):
     """Write `output_dir/checkpoints/model_epoch_XXXX.pt` (same format as the final `model.pt`)."""
     path = os.path.join(output_dir, 'checkpoints', f'model_epoch_{epoch:04d}.pt')
-    save_checkpoint(path, config, model, {**metadata, 'epoch': epoch, 'total_loss': total_loss,
-                                          'total_positional_losses': total_positional_losses})
+    save_checkpoint(path, config, model, {**metadata, 'epoch': epoch, 'total_loss': total_loss})
     print(f'Saved checkpoint to {path}')
 
 
@@ -412,11 +400,10 @@ def load_training_state(output_dir):
     return torch.load(training_state_path(output_dir), map_location='cpu', weights_only=True)
 
 
-def save_run(output_dir, config, model, total_loss, total_positional_losses, metadata):
+def save_run(output_dir, config, model, total_loss, metadata):
     """Write `config.yaml`, `metadata.yaml` and `model.pt` to `output_dir`."""
     os.makedirs(output_dir, exist_ok=True)
-    metadata = {**metadata, 'epoch': config.training.epochs, 'total_loss': total_loss,
-                'total_positional_losses': total_positional_losses}
+    metadata = {**metadata, 'epoch': config.training.epochs, 'total_loss': total_loss}
     # model.pt first: it is the most valuable file if anything below fails.
     save_checkpoint(os.path.join(output_dir, 'model.pt'), config, model, metadata)
     save_config(config, os.path.join(output_dir, 'config.yaml'))
@@ -507,8 +494,8 @@ def main(argv=None):
 
     print('Config:\n' + yaml.safe_dump(config_to_dict(config), sort_keys=False))
 
-    def checkpoint_fn(epoch, model, total_loss, total_positional_losses):
-        save_intermediate_checkpoint(output_dir, config, metadata, epoch, model, total_loss, total_positional_losses)
+    def checkpoint_fn(epoch, model, total_loss):
+        save_intermediate_checkpoint(output_dir, config, metadata, epoch, model, total_loss)
 
     def state_fn(epoch, state):
         save_training_state(output_dir, state, metadata)
@@ -518,14 +505,14 @@ def main(argv=None):
         logger = TensorBoardLogger(os.path.join(output_dir, 'tensorboard'), config, metadata,
                                    resume_epoch=resume_state and resume_state['epoch'])
     try:
-        total_loss, total_positional_losses, model = train(
+        total_loss, model = train(
             config, checkpoint_fn=checkpoint_fn, epoch_fn=logger and logger.log_epoch, state_fn=state_fn,
             resume_state=resume_state)
     finally:
         if logger is not None:
             logger.close()
 
-    save_run(output_dir, config, model, total_loss, total_positional_losses, metadata)
+    save_run(output_dir, config, model, total_loss, metadata)
     os.remove(training_state_path(output_dir))  # the run is finished; model.pt is the final result
     if not os.listdir(os.path.dirname(training_state_path(output_dir))):
         os.rmdir(os.path.dirname(training_state_path(output_dir)))  # no intermediate checkpoints

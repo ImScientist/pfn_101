@@ -236,9 +236,8 @@ with the shapes above can be wrapped with `src.utils.get_batch_to_dataloader` an
 `train(config)` builds the model and the prior data loader, then runs Adam with gradient clipping (norm 1)
 and the warm-up + cosine learning-rate schedule. For every batch, a new `single_eval_pos` (the number of
 context points) is drawn, so the model learns to predict from any context size between 0 and `bptt - 1`.
-After each epoch it prints the mean loss and the loss per `single_eval_pos` (`nan` = position not sampled
-in that epoch). It returns `(mean loss of last epoch, losses per position, model on CPU)`.
-Optionally, `train(config, checkpoint_fn=f)` calls `f(epoch, model, loss, pos_losses)` after every
+After each epoch it prints the mean loss. It returns `(mean loss of last epoch, model on CPU)`.
+Optionally, `train(config, checkpoint_fn=f)` calls `f(epoch, model, loss)` after every
 `training.checkpoint_every` epochs (not after the last one); the CLI uses this to write intermediate checkpoints.
 `train(config, epoch_fn=g)` calls `g(epoch, metrics)` after every epoch (used for TensorBoard, see below).
 `train(config, state_fn=h)` calls `h(epoch, state)` after every epoch with the full training state, and
@@ -250,9 +249,9 @@ from src.train import train, save_run, run_metadata, save_intermediate_checkpoin
 
 cfg = load_config('configs/gp_hyperprior.yaml', overrides=['training.epochs=5', 'training.checkpoint_every=2'])
 metadata = run_metadata()
-loss, pos_losses, model = train(cfg, checkpoint_fn=lambda *a: save_intermediate_checkpoint(
+loss, model = train(cfg, checkpoint_fn=lambda *a: save_intermediate_checkpoint(
     'outputs/notebook_run', cfg, metadata, *a))  # optional
-save_run('outputs/notebook_run', cfg, model, loss, pos_losses, metadata)
+save_run('outputs/notebook_run', cfg, model, loss, metadata)
 ```
 
 ### Run folders and checkpoints
@@ -295,8 +294,7 @@ are not deterministic can cause small differences. At most the epoch that was ru
 The command line (`TensorBoardLogger` in `train.py`) writes after every epoch, so a running training can be
 watched live:
 
-- **Scalars**: `loss/mean` (mean loss of the epoch), `loss_by_context_size/XXXX` (loss per number of context
-  points; context sizes not sampled in an epoch are skipped), `optim/lr`, and `time/*` (epoch, data, step and
+- **Scalars**: `loss/mean` (mean loss of the epoch), `optim/lr`, and `time/*` (epoch, data, step and
   forward time).
 - **Scalars, with `training.gp_benchmark`** (in the evaluated epochs): `gp_benchmark/<metric>` (all metrics of
   the exact-GP comparison, averaged over subsets and context sizes), `gp_benchmark_kl/<subset>/<task>` and
