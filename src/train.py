@@ -128,7 +128,7 @@ def train(
     :param checkpoint_fn: optional `checkpoint_fn(epoch, model, total_loss)`, called
         after every `config.training.checkpoint_every` epochs except the last one (the returned model is final)
     :param epoch_fn: optional `epoch_fn(epoch, metrics)` called after every epoch, e.g. `TensorBoardLogger.log_epoch`;
-        `metrics`: `loss`, `lr`, `epoch_time`, `data_time`, `step_time`, `forward_time` (the last three: of the last batch), and `gp_benchmark`
+        `metrics`: `loss`, `lr`, `epoch_time` and `gp_benchmark`
         (results of `src.gp_benchmark.evaluate`) in the epochs in which `config.training.gp_benchmark` is evaluated
     :param state_fn: optional `state_fn(epoch, state)` called after every epoch with the full training state
         (`epoch`, `model`, `optimizer`, `scheduler`, `rng`, `total_loss`); the CLI
@@ -164,7 +164,7 @@ def train(
         benchmark_seq_len = benchmark.metadata['seq_len']
         if t.bptt < benchmark_seq_len:
             logger.warning(f'training.bptt={t.bptt} < {benchmark_seq_len} (gp_benchmark seq_len); the benchmark '
-                  f'contains sequences longer than those seen in training.')
+                           f'contains sequences longer than those seen in training.')
 
     bptt = t.bptt
     steps_per_epoch = t.steps_per_epoch
@@ -216,21 +216,16 @@ def train(
     def train_epoch():
         model.train()
         total_loss = 0.
-        before_get_batch = time.time()
         assert len(dl) % aggregate_k_gradients == 0, \
             'Please set the number of steps per epoch s.t. `aggregate_k_gradients` divides it.'
 
         for batch, ((x, y), targets) in enumerate(dl):
-            time_to_get_batch = time.time() - before_get_batch
-            before_forward = time.time()
-
             single_eval_pos = single_eval_pos_gen()
             assert 0 <= single_eval_pos < bptt, f'single_eval_pos must be in [0, {bptt}), got {single_eval_pos}.'
 
             # each (bptt - single_eval_pos, batch_size); float32 also with amp (the decoder runs in float32)
             with torch.autocast(device_type=torch.device(device).type, dtype=torch.bfloat16, enabled=t.amp):
                 mean_pred, var_pred = model((x.to(device), y.to(device)), single_eval_pos=single_eval_pos)
-            forward_time = time.time() - before_forward
 
             targets = targets[single_eval_pos:].to(device)
             losses = model.criterion(mean_pred, targets, var=var_pred)  # (num_queries, batch_size)
@@ -242,27 +237,20 @@ def train(
                 optimizer.step()
                 optimizer.zero_grad()
 
-            step_time = time.time() - before_forward
-
             total_loss += loss.item()
 
-            before_get_batch = time.time()
-
-        return total_loss / steps_per_epoch, time_to_get_batch, forward_time, step_time
+        return total_loss / steps_per_epoch
 
     for epoch in range(start_epoch, epochs + 1):
         epoch_start_time = time.time()
-        total_loss, time_to_get_batch, forward_time, step_time = train_epoch()
+        total_loss = train_epoch()
         epoch_time = time.time() - epoch_start_time
         lr_epoch = scheduler.get_last_lr()[0]
 
         logger.info(f'| end of epoch {epoch:3d} | time: {epoch_time:5.2f}s | mean loss {total_loss:5.2f} | '
-                    f'lr {lr_epoch:.6f} | data time {time_to_get_batch:5.2f} step time {step_time:5.2f}'
-                    f' forward time {forward_time:5.2f}')
+                    f'lr {lr_epoch:.6f}')
 
-        metrics = {'loss': total_loss, 'lr': lr_epoch,
-                   'epoch_time': epoch_time, 'data_time': time_to_get_batch, 'step_time': step_time,
-                   'forward_time': forward_time}
+        metrics = {'loss': total_loss, 'lr': lr_epoch, 'epoch_time': epoch_time}
         if t.gp_benchmark is not None and (epoch % (t.gp_benchmark_every or epochs) == 0 or epoch == epochs):
             model.eval()
             metrics['gp_benchmark'] = gp_benchmark.evaluate(model, benchmark)
@@ -361,8 +349,7 @@ class TensorBoardLogger:
         w = self.writer
         w.add_scalar('loss/mean', metrics['loss'], epoch)
         w.add_scalar('optim/lr', metrics['lr'], epoch)
-        for name in ('epoch_time', 'data_time', 'step_time', 'forward_time'):
-            w.add_scalar(f'time/{name}', metrics[name], epoch)
+        w.add_scalar('time/epoch_time', metrics['epoch_time'], epoch)
         if 'gp_benchmark' in metrics:
             self.log_gp_benchmark(epoch, metrics['gp_benchmark'])
         w.flush()

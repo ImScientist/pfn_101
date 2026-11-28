@@ -315,8 +315,7 @@ are not deterministic can cause small differences. At most the epoch that was ru
 The command line (`TensorBoardLogger` in `train.py`) writes after every epoch, so a running training can be
 watched live:
 
-- **Scalars**: `loss/mean` (mean loss of the epoch), `optim/lr`, and `time/*` (epoch, data, step and
-  forward time).
+- **Scalars**: `loss/mean` (mean loss of the epoch), `optim/lr`, and `time/epoch_time`.
 - **Scalars, with `training.gp_benchmark`** (in the evaluated epochs): `gp_benchmark/<metric>` (all metrics of
   the exact-GP comparison, averaged over subsets and context sizes), `gp_benchmark_kl/<subset>/<task>` and
   `gp_benchmark_nll_gap/<subset>/<task>` (per subset), and `gp_benchmark_kl_by_context_size/XXXX` (averaged over
