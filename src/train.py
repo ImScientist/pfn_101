@@ -231,7 +231,8 @@ def train(
             losses = model.criterion(mean_pred, targets, var=var_pred)  # (num_queries, batch_size)
 
             loss = losses.mean()
-            loss.backward()
+            # Divided by k: the k accumulated gradients add up to the gradient of one batch of k * batch_size.
+            (loss / aggregate_k_gradients).backward()
             if batch % aggregate_k_gradients == aggregate_k_gradients - 1:
                 torch.nn.utils.clip_grad_norm_(model.parameters(), 1.)
                 optimizer.step()
