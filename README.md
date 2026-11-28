@@ -118,7 +118,7 @@ are not checked on assignment. They are checked by `load_config`, `config_from_d
 |            | `amp`                   | false     | bf16 mixed precision (autocast) for the transformer in training steps; CUDA only (about 2x faster on an RTX 3090 for `bptt=256`). The decoder and the loss stay in float32, the benchmark evaluation runs in float32.                   |
 |            | `checkpoint_every`      | null      | Save `checkpoints/model_epoch_XXXX.pt` in the run folder every n epochs. null = `epochs`, i.e. only the final `model.pt`.                                                                                                               |
 |            | `tensorboard`           | true      | Write TensorBoard logs (losses, learning rate, config) to `<output_dir>/tensorboard/`.                                                                                                                                                  |
-|            | `gp_benchmark`          | null      | Path of an exact-GP benchmark file (e.g. `benchmarks/gp_benchmark_v1.npz`) evaluated during training; the results are printed and logged to TensorBoard. null = no evaluation.                                                          |
+|            | `gp_benchmark`          | null      | Path of an exact-GP benchmark file (e.g. `benchmarks/gp_benchmark_v1.npz`) evaluated during training; the results are logged (train.log) and written to TensorBoard. null = no evaluation.                                                        |
 |            | `gp_benchmark_every`    | null      | Evaluate `gp_benchmark` every n epochs and after the last epoch. null = `epochs`, i.e. only after the last epoch.                                                                                                                       |
 
 ### GP hyperparameters (`prior.hyperparameters`)
@@ -239,7 +239,7 @@ with the shapes above can be wrapped with `src.utils.get_batch_to_dataloader` an
 `train(config)` builds the model and the prior data loader, then runs Adam with gradient clipping (norm 1)
 and the warm-up + cosine learning-rate schedule. For every batch, a new `single_eval_pos` (the number of
 context points) is drawn, so the model learns to predict from any context size between 0 and `bptt - 1`.
-After each epoch it prints the mean loss. It returns `(mean loss of last epoch, model on CPU)`.
+After each epoch it logs the mean loss (level INFO, see "Logging" below). It returns `(mean loss of last epoch, model on CPU)`.
 Optionally, `train(config, checkpoint_fn=f)` calls `f(epoch, model, loss)` after every
 `training.checkpoint_every` epochs (not after the last one); the CLI uses this to write intermediate checkpoints.
 `train(config, epoch_fn=g)` calls `g(epoch, metrics)` after every epoch (used for TensorBoard, see below).
@@ -272,8 +272,26 @@ save_run('outputs/notebook_run', cfg, model, loss, metadata)
   their metadata records the `epoch` and the loss of that epoch. Load one with
   `load_checkpoint('DIR/checkpoints/model_epoch_0010.pt')`.
 - `tensorboard/` (unless `training.tensorboard=false`): TensorBoard event file, see below.
+- `train.log`: everything the command line logged (config, seed, device, one line per epoch, benchmark results,
+  warnings, interruptions), with timestamps; `--resume` appends to it, so it holds all sessions of the run.
 - `checkpoints/last.pt` (only while training): the full training state after the last completed epoch, used by
   `--resume`. It is deleted when the run finishes.
+
+### Logging
+
+The modules log progress with Python's `logging` (level INFO; warnings with WARNING) instead of printing. The
+command line scripts configure it (`src.logging_setup.setup_logging`): messages go to stderr with timestamps, and
+`src.train` also writes them to `<output_dir>/train.log`. Result tables (`gp_benchmark evaluate`, `evaluate_m4`,
+`inference`) and `--print_config` are still printed to stdout. In a notebook nothing is configured, so Python only
+shows warnings; to see the per-epoch progress of `train()`:
+
+```python
+import logging
+from src.logging_setup import setup_logging
+
+setup_logging()                       # progress to stderr; setup_logging('run.log') also writes a file
+setup_logging(level=logging.WARNING)  # only warnings (replaces the `verbose=False` of earlier versions)
+```
 
 ### Resuming an interrupted run
 
@@ -297,8 +315,7 @@ are not deterministic can cause small differences. At most the epoch that was ru
 The command line (`TensorBoardLogger` in `train.py`) writes after every epoch, so a running training can be
 watched live:
 
-- **Scalars**: `loss/mean` (mean loss of the epoch), `optim/lr`, and `time/*` (epoch, data, step and
-  forward time).
+- **Scalars**: `loss/mean` (mean loss of the epoch), `optim/lr`, and `time/epoch_time`.
 - **Scalars, with `training.gp_benchmark`** (in the evaluated epochs): `gp_benchmark/<metric>` (all metrics of
   the exact-GP comparison, averaged over subsets and context sizes), `gp_benchmark_kl/<subset>/<task>` and
   `gp_benchmark_nll_gap/<subset>/<task>` (per subset), and `gp_benchmark_kl_by_context_size/XXXX` (averaged over
@@ -391,7 +408,7 @@ meant for comparing models (they go to 0 only for a model trained on the subset'
 `SUBSETS` lie inside the ranges of `configs/gp_hyperprior.yaml`.
 
 During training, `training.gp_benchmark=benchmarks/gp_benchmark_v1.npz` evaluates the benchmark every
-`training.gp_benchmark_every` epochs and after the last epoch. The results are printed and logged to TensorBoard
+`training.gp_benchmark_every` epochs and after the last epoch. The results are logged (also to `train.log`) and written to TensorBoard
 (see "Monitoring with TensorBoard"). `configs/gp_hyperprior.yaml` enables this every 5 epochs; one evaluation
 takes a few seconds (about 3 s for a small model on MPS). The exact-GP part does not depend on the model, so it is
 computed once when training starts (`gp_benchmark.prepare`, about 8 s for a 256-point file) and reused in every

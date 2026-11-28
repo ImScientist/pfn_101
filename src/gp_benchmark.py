@@ -41,6 +41,7 @@ go to 0 only for a model trained on exactly the subset's fixed hyperparameters.
 import argparse
 import datetime
 import json
+import logging
 import math
 import os
 
@@ -50,8 +51,11 @@ import torch
 import yaml
 
 from src.config import GPHyperparameters
+from src.logging_setup import setup_logging
 from src.prior import dot_product_rbf_covariance
 from src.utils import default_device
+
+logger = logging.getLogger(__name__)
 
 VERSION = 1
 SEQ_LEN = 64
@@ -299,11 +303,12 @@ def parse_args(argv=None):
 
 def main(argv=None):
     args = parse_args(argv)
+    setup_logging()
     if args.command == 'create':
         os.makedirs(os.path.dirname(args.output) or '.', exist_ok=True)
         metadata = create_benchmark(args.output, seed=args.seed, num_datasets=args.num_datasets,
                                     seq_len=args.seq_len, context_sizes=args.context_sizes)
-        print(f"Saved {len(metadata['subsets'])} subsets x {metadata['num_datasets']} datasets "
+        logger.info(f"Saved {len(metadata['subsets'])} subsets x {metadata['num_datasets']} datasets "
               f"(seq_len {metadata['seq_len']}, context sizes {metadata['context_sizes']}) to {args.output}")
         return
 
@@ -311,7 +316,7 @@ def main(argv=None):
     model, config, _ = load_checkpoint(args.checkpoint, device=args.device)
     seq_len = load_benchmark(args.benchmark)[0]['seq_len']
     if config.training.bptt < seq_len:
-        print(f'Warning: the model was trained on sequences of length {config.training.bptt} < {seq_len} '
+        logger.warning(f'The model was trained on sequences of length {config.training.bptt} < {seq_len} '
               f'(benchmark seq_len); longer sequences are outside its training distribution.')
     results = evaluate(model, args.benchmark, args.context_sizes)
     print(format_results(results))
@@ -319,7 +324,7 @@ def main(argv=None):
         with open(args.output, 'w') as f:
             yaml.safe_dump({'checkpoint': args.checkpoint, 'benchmark': args.benchmark, 'results': results}, f,
                            sort_keys=False)
-        print(f'Saved results to {args.output}')
+        logger.info(f'Saved results to {args.output}')
 
 
 if __name__ == '__main__':

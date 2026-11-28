@@ -10,9 +10,14 @@ Run from the repository root:
     python -m src.download_m4 --frequencies Yearly  # only the yearly series (about 31 MB)
 """
 import argparse
+import logging
 import os
 import shutil
 import urllib.request
+
+from src.logging_setup import setup_logging
+
+logger = logging.getLogger(__name__)
 
 BASE_URL = 'https://raw.githubusercontent.com/Mcompetitions/M4-methods/master/Dataset'
 FREQUENCIES = ('Yearly', 'Quarterly', 'Monthly', 'Weekly', 'Daily', 'Hourly')
@@ -40,15 +45,16 @@ def main(argv=None):
     parser.add_argument('--frequencies', nargs='+', choices=FREQUENCIES, default=list(FREQUENCIES))
     parser.add_argument('--force', action='store_true', help='Download files that already exist again.')
     args = parser.parse_args(argv)
+    setup_logging()
 
     for rel in files_to_download(args.frequencies):
         path = os.path.join(args.data_dir, rel)
         if os.path.exists(path) and not args.force:
-            print(f'exists, skipped: {path}')
+            logger.info(f'exists, skipped: {path}')
             continue
-        print(f'downloading {BASE_URL}/{rel} ...', end=' ', flush=True)
+        logger.info(f'downloading {BASE_URL}/{rel} ...')
         download(f'{BASE_URL}/{rel}', path)
-        print(f'{os.path.getsize(path) / 1e6:.1f} MB')
+        logger.info(f'saved {path} ({os.path.getsize(path) / 1e6:.1f} MB)')
 
 
 if __name__ == '__main__':
