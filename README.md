@@ -9,16 +9,42 @@ Apache-2.0), restricted to 1D regression with Gaussian-process priors and a Gaus
 
 ## Docker
 
-The `Dockerfile` in the repository root runs `python -m src.train` as its entry point:
+The `Dockerfile` in the repository root runs `python -m` as its entry point:
 
 ```bash
 docker buildx build --platform linux/amd64 -t pfn-train .
+
+mkdir outputs
+mkdir benchmarks
+
+# Training where the data is sampled from a GP with fixed parameters
+docker run --rm --gpus all \
+    -v "$PWD/configs:/app/configs:ro" \
+    -v "$PWD/outputs:/app/outputs" \
+    pfn-train src.train \
+    --config configs/linear_gp.yaml \
+    --output_dir outputs/test_run
+
+# Create a benchmark dataset that can be used to evaluate the model performance during training
+docker run --rm \
+    -v "$PWD/benchmarks:/app/benchmarks" \
+    pfn-train src.gp_benchmark create \
+    --output benchmarks/gp/gp_benchmark_v1_len256.npz \
+    --seq_len 256 \
+    --context_sizes 0 1 2 4 8 16 32 64 128 192 240
+
+# Download the M4 dataset for more benchmarks
+docker run --rm \
+    -v "$PWD/benchmarks:/app/benchmarks" \
+    pfn-train src.download_m4 \
+    --frequencies Yearly \
+    --data_dir benchmarks/m4
 
 docker run --rm --gpus all \
     -v "$PWD/configs:/app/configs:ro" \
     -v "$PWD/benchmarks:/app/benchmarks:ro" \
     -v "$PWD/outputs:/app/outputs" \
-    pfn-train \
+    pfn-train src.train \
     --config configs/gp_hyperprior.yaml training.epochs=50 \
     --output_dir outputs/run1
 
@@ -27,7 +53,7 @@ docker run --rm --gpus all \
     -v "$PWD/configs:/app/configs:ro" \
     -v "$PWD/benchmarks:/app/benchmarks:ro" \
     -v "$PWD/outputs:/app/outputs" \
-    pfn-train \
+    pfn-train src.train \
     --resume outputs/run1
 ```
 
@@ -89,6 +115,7 @@ are not checked on assignment. They are checked by `load_config`, `config_from_d
 |            | `eval_pos_sampling`     | weighted  | `weighted`: position `i` has weight `1 / (max_eval_pos - i)`, so every query point is equally likely to be seen with any context size. `uniform`: all positions equally likely.                                                         |
 |            | `seed`                  | null      | null = a random seed is drawn and written into the saved config.                                                                                                                                                                        |
 |            | `device`                | null      | Device for the model (null = automatic).                                                                                                                                                                                                |
+|            | `amp`                   | false     | bf16 mixed precision (autocast) for the transformer in training steps; CUDA only (about 2x faster on an RTX 3090 for `bptt=256`). The decoder and the loss stay in float32, the benchmark evaluation runs in float32.                   |
 |            | `checkpoint_every`      | null      | Save `checkpoints/model_epoch_XXXX.pt` in the run folder every n epochs. null = `epochs`, i.e. only the final `model.pt`.                                                                                                               |
 |            | `tensorboard`           | true      | Write TensorBoard logs (losses, learning rate, config) to `<output_dir>/tensorboard/`.                                                                                                                                                  |
 |            | `gp_benchmark`          | null      | Path of an exact-GP benchmark file (e.g. `benchmarks/gp_benchmark_v1.npz`) evaluated during training; the results are printed and logged to TensorBoard. null = no evaluation.                                                          |
@@ -212,9 +239,8 @@ with the shapes above can be wrapped with `src.utils.get_batch_to_dataloader` an
 `train(config)` builds the model and the prior data loader, then runs Adam with gradient clipping (norm 1)
 and the warm-up + cosine learning-rate schedule. For every batch, a new `single_eval_pos` (the number of
 context points) is drawn, so the model learns to predict from any context size between 0 and `bptt - 1`.
-After each epoch it prints the mean loss and the loss per `single_eval_pos` (`nan` = position not sampled
-in that epoch). It returns `(mean loss of last epoch, losses per position, model on CPU)`.
-Optionally, `train(config, checkpoint_fn=f)` calls `f(epoch, model, loss, pos_losses)` after every
+After each epoch it prints the mean loss. It returns `(mean loss of last epoch, model on CPU)`.
+Optionally, `train(config, checkpoint_fn=f)` calls `f(epoch, model, loss)` after every
 `training.checkpoint_every` epochs (not after the last one); the CLI uses this to write intermediate checkpoints.
 `train(config, epoch_fn=g)` calls `g(epoch, metrics)` after every epoch (used for TensorBoard, see below).
 `train(config, state_fn=h)` calls `h(epoch, state)` after every epoch with the full training state, and
@@ -226,9 +252,9 @@ from src.train import train, save_run, run_metadata, save_intermediate_checkpoin
 
 cfg = load_config('configs/gp_hyperprior.yaml', overrides=['training.epochs=5', 'training.checkpoint_every=2'])
 metadata = run_metadata()
-loss, pos_losses, model = train(cfg, checkpoint_fn=lambda *a: save_intermediate_checkpoint(
+loss, model = train(cfg, checkpoint_fn=lambda *a: save_intermediate_checkpoint(
     'outputs/notebook_run', cfg, metadata, *a))  # optional
-save_run('outputs/notebook_run', cfg, model, loss, pos_losses, metadata)
+save_run('outputs/notebook_run', cfg, model, loss, metadata)
 ```
 
 ### Run folders and checkpoints
@@ -271,8 +297,7 @@ are not deterministic can cause small differences. At most the epoch that was ru
 The command line (`TensorBoardLogger` in `train.py`) writes after every epoch, so a running training can be
 watched live:
 
-- **Scalars**: `loss/mean` (mean loss of the epoch), `loss_by_context_size/XXXX` (loss per number of context
-  points; context sizes not sampled in an epoch are skipped), `optim/lr`, and `time/*` (epoch, data, step and
+- **Scalars**: `loss/mean` (mean loss of the epoch), `optim/lr`, and `time/*` (epoch, data, step and
   forward time).
 - **Scalars, with `training.gp_benchmark`** (in the evaluated epochs): `gp_benchmark/<metric>` (all metrics of
   the exact-GP comparison, averaged over subsets and context sizes), `gp_benchmark_kl/<subset>/<task>` and
@@ -342,7 +367,17 @@ python -m src.gp_benchmark evaluate --checkpoint outputs/my_run --output outputs
 python -m src.gp_benchmark create   # only to rebuild the file (bump VERSION when SUBSETS change)
 ```
 
-For every context size n (0, 1, 2, 4, 8, 16, 32, 48) the first n points are the context and the rest the
+`create` takes `--seq_len` (default 64), `--num_datasets` (default 256) and `--context_sizes` (default
+`0 1 2 4 8 16 32 48`, each < `seq_len`); all three are stored in the file. For models trained with a larger
+`training.bptt`, create a longer benchmark so that long contexts are tested too, and keep the 64-point file for
+comparisons with earlier runs:
+
+```bash
+python -m src.gp_benchmark create --output benchmarks/gp/gp_benchmark_v1_len256.npz --seq_len 256 \
+    --context_sizes 0 1 2 4 8 16 32 64 128 192 240
+```
+
+For every context size n (stored in the file; default 0, 1, 2, 4, 8, 16, 32, 48) the first n points are the context and the rest the
 queries. The exact posterior predictive is computed in float64 and compared with the PFN per query point:
 `kl` = KL(exact GP || PFN) (main metric), `nll_pfn`, `nll_gp`, `nll_gap = nll_pfn - nll_gp`, `mean_z` (RMS
 error of the mean in posterior standard deviations) and `log_var_ratio` (> 0: PFN too uncertain). The script
@@ -358,7 +393,9 @@ meant for comparing models (they go to 0 only for a model trained on the subset'
 During training, `training.gp_benchmark=benchmarks/gp_benchmark_v1.npz` evaluates the benchmark every
 `training.gp_benchmark_every` epochs and after the last epoch. The results are printed and logged to TensorBoard
 (see "Monitoring with TensorBoard"). `configs/gp_hyperprior.yaml` enables this every 5 epochs; one evaluation
-takes a few seconds (about 3 s for a small model on MPS). In Docker, mount `benchmarks/`.
+takes a few seconds (about 3 s for a small model on MPS). The exact-GP part does not depend on the model, so it is
+computed once when training starts (`gp_benchmark.prepare`, about 8 s for a 256-point file) and reused in every
+evaluation. In Docker, mount `benchmarks/`.
 
 ### Evaluation on M4 (`download_m4.py`, `evaluate_m4.py`)
 

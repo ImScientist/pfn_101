@@ -39,5 +39,17 @@ ENV PATH="/app/.venv/bin:$PATH"
 
 COPY src ./src
 
-ENTRYPOINT ["python", "-m", "src.train"]
-CMD ["--help"]
+# Run as a non-root user so files written to bind mounts (outputs/, benchmarks/) belong to the host user instead
+# of root. UID/GID must match the host user on the machine that runs the container (`id -u` / `id -g`; 1000 is
+# the default for the first user on most Linux systems). Override at build time if needed:
+#   docker buildx build --platform linux/amd64 --build-arg UID=$(id -u) --build-arg GID=$(id -g) -t pfn-train .
+# or at run time with `docker run --user "$(id -u):$(id -g)" -e HOME=/tmp ...`.
+# The venv in /app/.venv stays owned by root; the user only needs to read it.
+ARG UID=1000
+ARG GID=1000
+RUN groupadd --gid "$GID" pfn \
+    && useradd --uid "$UID" --gid "$GID" --create-home --shell /usr/sbin/nologin pfn
+USER pfn
+
+ENTRYPOINT ["python", "-m"]
+CMD ["src.train", "--help"]

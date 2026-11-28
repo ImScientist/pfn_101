@@ -112,6 +112,7 @@ class BaseTransformerModel(nn.Module):
         assert single_eval_pos is not None, 'single_eval_pos is required.'
         assert isinstance(src, tuple), 'src must be a tuple (x, y).'
         x_src, y_src = src
+        dtype = x_src.dtype
 
         if src_mask is None:
             src_mask = self.generate_D_q_matrix(len(x_src), len(x_src) - single_eval_pos).to(x_src.device)
@@ -132,8 +133,11 @@ class BaseTransformerModel(nn.Module):
             src = self.input_ln(src)
 
         output = self.transformer_encoder(src, src_mask)
-        output = self.decoder(output[single_eval_pos:])
-        return self.postprocess(output)
+        # The (small) decoder and `postprocess` run in the input dtype even under autocast: bf16 has ~3 significant
+        # digits, too few for the predicted mean (compare with noise std down to 0.01) and for `min_var`.
+        with torch.autocast(device_type=output.device.type, enabled=False):
+            output = self.decoder(output[single_eval_pos:].to(dtype))
+            return self.postprocess(output)
 
 
 class GaussianTransformerModel(BaseTransformerModel):

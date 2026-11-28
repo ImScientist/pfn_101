@@ -11,7 +11,8 @@ stored rather than regenerated from a seed because random numbers differ between
 because later changes to `src/prior.py` must not change the benchmark. The exact posterior is computed at evaluation
 time (float64, deterministic, fast for these sizes) from `x`, `y` and the hyperparameters.
 
-Evaluation (`evaluate`): for every context size n in `context_sizes`, the first n points are the context and the
+Evaluation (`evaluate`; `prepare` computes the exact GP part once for repeated evaluations, e.g. during
+training): for every context size n in `context_sizes`, the first n points are the context and the
 remaining `seq_len - n` points the queries (as in training with `single_eval_pos = n`). Metrics per query point,
 averaged over query points and datasets:
   - `kl`:       KL(exact GP || PFN) of the predictive distributions of y (0 = identical; the main metric)
@@ -21,6 +22,8 @@ averaged over query points and datasets:
   - `log_var_ratio`: mean of log(var_pfn / var_gp) (> 0: the PFN is too uncertain, < 0: overconfident)
 
     python -m src.gp_benchmark create --output benchmarks/gp_benchmark_v1.npz
+    python -m src.gp_benchmark create --output benchmarks/gp_benchmark_v1_len256.npz --seq_len 256 \
+        --context_sizes 0 1 2 4 8 16 32 64 128 192 240
     python -m src.gp_benchmark evaluate --checkpoint outputs/my_run_1 [--output outputs/my_run_1/gp_benchmark.yaml]
 
 During training, `training.gp_benchmark=FILE` (see `src/train.py`) evaluates the benchmark every
@@ -113,8 +116,20 @@ def gp_posterior(covar, y, n):
     return mean, var
 
 
-def create_benchmark(path, seed=SEED, num_datasets=NUM_DATASETS, seq_len=SEQ_LEN):
-    """Sample all subsets exactly (Cholesky, float64, CPU) and save them as `.npz` (x, y as float32)."""
+def check_context_sizes(context_sizes, seq_len):
+    """Every context size must leave at least one query point: 0 <= n < seq_len."""
+    invalid = [n for n in context_sizes if not 0 <= n < seq_len]
+    if invalid:
+        raise ValueError(f'context sizes must be in [0, {seq_len}) (seq_len), got {invalid}')
+
+
+def create_benchmark(path, seed=SEED, num_datasets=NUM_DATASETS, seq_len=SEQ_LEN, context_sizes=CONTEXT_SIZES):
+    """Sample all subsets exactly (Cholesky, float64, CPU) and save them as `.npz` (x, y as float32).
+
+    `seq_len` and `context_sizes` (the default context sizes of `evaluate`) are stored in the metadata.
+    """
+    context_sizes = sorted(set(context_sizes))
+    check_context_sizes(context_sizes, seq_len)
     generator = torch.Generator().manual_seed(seed)
     arrays, subsets = {}, {}
     for name, overrides in SUBSETS.items():
@@ -134,7 +149,7 @@ def create_benchmark(path, seed=SEED, num_datasets=NUM_DATASETS, seq_len=SEQ_LEN
             subsets[key] = {'hyperparameters': hyperparameters, 'task': task}
     metadata = {
         'version': VERSION, 'seed': seed, 'num_datasets': num_datasets, 'seq_len': seq_len,
-        'context_sizes': list(CONTEXT_SIZES), 'subsets': subsets,
+        'context_sizes': context_sizes, 'subsets': subsets,
         'created': datetime.datetime.now().isoformat(timespec='seconds'),
         'torch': str(torch.__version__), 'gpytorch': str(gpytorch.__version__),
     }
@@ -167,23 +182,69 @@ def gaussian_metrics(mean_pfn, var_pfn, mean_gp, var_gp, y):
     }
 
 
+class PreparedBenchmark:
+    """A benchmark file with the exact GP posterior predictive computed for the given context sizes (see `prepare`).
+
+    The GP part does not depend on the model, so it is computed once and reused by every `evaluate` call
+    (e.g. during training). Attributes: `metadata`, `context_sizes` (list) and `subsets`:
+    {subset: {'x', 'y': (num_datasets, seq_len) float32, 'gp': {n: (mean, var), each (num_datasets, seq_len - n)
+    float64}}}.
+    """
+
+    def __init__(self, metadata, context_sizes, subsets):
+        self.metadata = metadata
+        self.context_sizes = context_sizes
+        self.subsets = subsets
+        self._model_inputs = {}  # device -> {subset: (x, y) in the model layout}
+
+    def model_inputs(self, device):
+        """{subset: (x (seq_len, num_datasets, 1), y (seq_len, num_datasets))} on `device` (copied once per device)."""
+        device = torch.device(device)
+        if device not in self._model_inputs:
+            self._model_inputs[device] = {key: (s['x'].T[..., None].to(device), s['y'].T.to(device))
+                                          for key, s in self.subsets.items()}
+        return self._model_inputs[device]
+
+
+def prepare(benchmark_path, context_sizes=None):
+    """Load a benchmark file and compute the exact GP posterior predictive (float64, CPU) for every subset and
+    context size (default: those stored in the file). Pass the result to `evaluate` instead of the path to avoid
+    recomputing it."""
+    metadata, data = load_benchmark(benchmark_path)
+    context_sizes = list(context_sizes or metadata['context_sizes'])
+    check_context_sizes(context_sizes, metadata['seq_len'])
+    subsets = {}
+    for key, (x, y) in data.items():
+        covar = prior_covariance(x, metadata['subsets'][key]['hyperparameters'])
+        subsets[key] = {'x': x, 'y': y, 'gp': {n: gp_posterior(covar, y, n) for n in context_sizes}}
+    return PreparedBenchmark(metadata, context_sizes, subsets)
+
+
 @torch.no_grad()
-def evaluate(model, benchmark_path, context_sizes=None):
+def evaluate(model, benchmark, context_sizes=None):
     """Compare `model` with the exact GP on every subset and context size.
 
     :param model: PFN in eval mode (e.g. from `src.train.load_checkpoint`)
+    :param benchmark: path of a benchmark file, or a `PreparedBenchmark` (`prepare`) to reuse its exact GP results
+    :param context_sizes: default: those of the file (path) or the prepared ones; with a `PreparedBenchmark`,
+        only prepared context sizes are allowed
     :return: {subset: {'mean': metrics averaged over context sizes, 'by_context_size': {n: metrics}}}
     """
-    metadata, subsets = load_benchmark(benchmark_path)
-    context_sizes = list(context_sizes or metadata['context_sizes'])
-    device = next(model.parameters()).device
+    if isinstance(benchmark, PreparedBenchmark):
+        missing = sorted(set(context_sizes or ()) - set(benchmark.context_sizes))
+        if missing:
+            raise ValueError(f'context sizes {missing} were not prepared (prepared: {benchmark.context_sizes})')
+    else:
+        benchmark = prepare(benchmark, context_sizes)
+    context_sizes = list(context_sizes or benchmark.context_sizes)
+    inputs = benchmark.model_inputs(next(model.parameters()).device)
     results = {}
-    for key, (x, y) in subsets.items():
-        covar = prior_covariance(x, metadata['subsets'][key]['hyperparameters'])
-        x_model, y_model = x.T[..., None].to(device), y.T.to(device)  # (seq_len, num_datasets[, 1])
+    for key, subset in benchmark.subsets.items():
+        x_model, y_model = inputs[key]
+        y = subset['y']
         by_size = {}
         for n in context_sizes:
-            mean_gp, var_gp = gp_posterior(covar, y, n)
+            mean_gp, var_gp = subset['gp'][n]
             mean_pfn, var_pfn = model((x_model, y_model), single_eval_pos=n)
             by_size[n] = gaussian_metrics(mean_pfn.T.cpu().double(), var_pfn.T.cpu().double(),
                                           mean_gp, var_gp, y[:, n:].double())
@@ -221,6 +282,12 @@ def parse_args(argv=None):
     create = sub.add_parser('create', help='Sample the benchmark datasets and save them (.npz).')
     create.add_argument('--output', default=f'benchmarks/gp_benchmark_v{VERSION}.npz')
     create.add_argument('--seed', type=int, default=SEED)
+    create.add_argument('--seq_len', type=int, default=SEQ_LEN,
+                        help=f'Points per sequence (context + queries); default {SEQ_LEN}.')
+    create.add_argument('--num_datasets', type=int, default=NUM_DATASETS,
+                        help=f'Sequences per subset; default {NUM_DATASETS}.')
+    create.add_argument('--context_sizes', type=int, nargs='+', default=list(CONTEXT_SIZES),
+                        help=f'Context sizes evaluated by default (each < seq_len); default {list(CONTEXT_SIZES)}.')
     evaluate_ = sub.add_parser('evaluate', help='Evaluate a trained run on the benchmark.')
     evaluate_.add_argument('--checkpoint', required=True, help='Run folder or .pt file (see src.train.load_checkpoint).')
     evaluate_.add_argument('--benchmark', default=f'benchmarks/gp_benchmark_v{VERSION}.npz')
@@ -234,9 +301,10 @@ def main(argv=None):
     args = parse_args(argv)
     if args.command == 'create':
         os.makedirs(os.path.dirname(args.output) or '.', exist_ok=True)
-        metadata = create_benchmark(args.output, seed=args.seed)
+        metadata = create_benchmark(args.output, seed=args.seed, num_datasets=args.num_datasets,
+                                    seq_len=args.seq_len, context_sizes=args.context_sizes)
         print(f"Saved {len(metadata['subsets'])} subsets x {metadata['num_datasets']} datasets "
-              f"(seq_len {metadata['seq_len']}) to {args.output}")
+              f"(seq_len {metadata['seq_len']}, context sizes {metadata['context_sizes']}) to {args.output}")
         return
 
     from src.train import load_checkpoint
