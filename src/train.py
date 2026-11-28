@@ -147,10 +147,15 @@ def train(
         check_amp(device)
         print('Using bf16 mixed precision (training.amp)')
 
+    benchmark = None
     if t.gp_benchmark is not None:  # fail before training rather than after the first epochs
         if not os.path.isfile(t.gp_benchmark):
             raise FileNotFoundError(f'training.gp_benchmark: no such file: {t.gp_benchmark}')
-        benchmark_seq_len = gp_benchmark.load_benchmark(t.gp_benchmark)[0]['seq_len']
+        # The exact GP part does not depend on the model: computed once here, reused in every evaluation.
+        before_prepare = time.time()
+        benchmark = gp_benchmark.prepare(t.gp_benchmark)
+        print(f'Prepared gp_benchmark in {time.time() - before_prepare:.1f}s')
+        benchmark_seq_len = benchmark.metadata['seq_len']
         if t.bptt < benchmark_seq_len:
             print(f'Warning: training.bptt={t.bptt} < {benchmark_seq_len} (gp_benchmark seq_len); the benchmark '
                   f'contains sequences longer than those seen in training.')
@@ -259,7 +264,7 @@ def train(
                    'forward_time': forward_time}
         if t.gp_benchmark is not None and (epoch % (t.gp_benchmark_every or epochs) == 0 or epoch == epochs):
             model.eval()
-            metrics['gp_benchmark'] = gp_benchmark.evaluate(model, t.gp_benchmark)
+            metrics['gp_benchmark'] = gp_benchmark.evaluate(model, benchmark)
             model.train()
             if verbose:
                 summary = gp_benchmark.summarize(metrics['gp_benchmark'])

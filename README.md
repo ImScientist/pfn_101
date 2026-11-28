@@ -393,7 +393,9 @@ meant for comparing models (they go to 0 only for a model trained on the subset'
 During training, `training.gp_benchmark=benchmarks/gp_benchmark_v1.npz` evaluates the benchmark every
 `training.gp_benchmark_every` epochs and after the last epoch. The results are printed and logged to TensorBoard
 (see "Monitoring with TensorBoard"). `configs/gp_hyperprior.yaml` enables this every 5 epochs; one evaluation
-takes a few seconds (about 3 s for a small model on MPS). In Docker, mount `benchmarks/`.
+takes a few seconds (about 3 s for a small model on MPS). The exact-GP part does not depend on the model, so it is
+computed once when training starts (`gp_benchmark.prepare`, about 8 s for a 256-point file) and reused in every
+evaluation. In Docker, mount `benchmarks/`.
 
 ### Evaluation on M4 (`download_m4.py`, `evaluate_m4.py`)
 

@@ -11,7 +11,8 @@ stored rather than regenerated from a seed because random numbers differ between
 because later changes to `src/prior.py` must not change the benchmark. The exact posterior is computed at evaluation
 time (float64, deterministic, fast for these sizes) from `x`, `y` and the hyperparameters.
 
-Evaluation (`evaluate`): for every context size n in `context_sizes`, the first n points are the context and the
+Evaluation (`evaluate`; `prepare` computes the exact GP part once for repeated evaluations, e.g. during
+training): for every context size n in `context_sizes`, the first n points are the context and the
 remaining `seq_len - n` points the queries (as in training with `single_eval_pos = n`). Metrics per query point,
 averaged over query points and datasets:
   - `kl`:       KL(exact GP || PFN) of the predictive distributions of y (0 = identical; the main metric)
@@ -181,24 +182,69 @@ def gaussian_metrics(mean_pfn, var_pfn, mean_gp, var_gp, y):
     }
 
 
+class PreparedBenchmark:
+    """A benchmark file with the exact GP posterior predictive computed for the given context sizes (see `prepare`).
+
+    The GP part does not depend on the model, so it is computed once and reused by every `evaluate` call
+    (e.g. during training). Attributes: `metadata`, `context_sizes` (list) and `subsets`:
+    {subset: {'x', 'y': (num_datasets, seq_len) float32, 'gp': {n: (mean, var), each (num_datasets, seq_len - n)
+    float64}}}.
+    """
+
+    def __init__(self, metadata, context_sizes, subsets):
+        self.metadata = metadata
+        self.context_sizes = context_sizes
+        self.subsets = subsets
+        self._model_inputs = {}  # device -> {subset: (x, y) in the model layout}
+
+    def model_inputs(self, device):
+        """{subset: (x (seq_len, num_datasets, 1), y (seq_len, num_datasets))} on `device` (copied once per device)."""
+        device = torch.device(device)
+        if device not in self._model_inputs:
+            self._model_inputs[device] = {key: (s['x'].T[..., None].to(device), s['y'].T.to(device))
+                                          for key, s in self.subsets.items()}
+        return self._model_inputs[device]
+
+
+def prepare(benchmark_path, context_sizes=None):
+    """Load a benchmark file and compute the exact GP posterior predictive (float64, CPU) for every subset and
+    context size (default: those stored in the file). Pass the result to `evaluate` instead of the path to avoid
+    recomputing it."""
+    metadata, data = load_benchmark(benchmark_path)
+    context_sizes = list(context_sizes or metadata['context_sizes'])
+    check_context_sizes(context_sizes, metadata['seq_len'])
+    subsets = {}
+    for key, (x, y) in data.items():
+        covar = prior_covariance(x, metadata['subsets'][key]['hyperparameters'])
+        subsets[key] = {'x': x, 'y': y, 'gp': {n: gp_posterior(covar, y, n) for n in context_sizes}}
+    return PreparedBenchmark(metadata, context_sizes, subsets)
+
+
 @torch.no_grad()
-def evaluate(model, benchmark_path, context_sizes=None):
+def evaluate(model, benchmark, context_sizes=None):
     """Compare `model` with the exact GP on every subset and context size.
 
     :param model: PFN in eval mode (e.g. from `src.train.load_checkpoint`)
+    :param benchmark: path of a benchmark file, or a `PreparedBenchmark` (`prepare`) to reuse its exact GP results
+    :param context_sizes: default: those of the file (path) or the prepared ones; with a `PreparedBenchmark`,
+        only prepared context sizes are allowed
     :return: {subset: {'mean': metrics averaged over context sizes, 'by_context_size': {n: metrics}}}
     """
-    metadata, subsets = load_benchmark(benchmark_path)
-    context_sizes = list(context_sizes or metadata['context_sizes'])
-    check_context_sizes(context_sizes, metadata['seq_len'])
-    device = next(model.parameters()).device
+    if isinstance(benchmark, PreparedBenchmark):
+        missing = sorted(set(context_sizes or ()) - set(benchmark.context_sizes))
+        if missing:
+            raise ValueError(f'context sizes {missing} were not prepared (prepared: {benchmark.context_sizes})')
+    else:
+        benchmark = prepare(benchmark, context_sizes)
+    context_sizes = list(context_sizes or benchmark.context_sizes)
+    inputs = benchmark.model_inputs(next(model.parameters()).device)
     results = {}
-    for key, (x, y) in subsets.items():
-        covar = prior_covariance(x, metadata['subsets'][key]['hyperparameters'])
-        x_model, y_model = x.T[..., None].to(device), y.T.to(device)  # (seq_len, num_datasets[, 1])
+    for key, subset in benchmark.subsets.items():
+        x_model, y_model = inputs[key]
+        y = subset['y']
         by_size = {}
         for n in context_sizes:
-            mean_gp, var_gp = gp_posterior(covar, y, n)
+            mean_gp, var_gp = subset['gp'][n]
             mean_pfn, var_pfn = model((x_model, y_model), single_eval_pos=n)
             by_size[n] = gaussian_metrics(mean_pfn.T.cpu().double(), var_pfn.T.cpu().double(),
                                           mean_gp, var_gp, y[:, n:].double())
