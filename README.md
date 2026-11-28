@@ -9,16 +9,40 @@ Apache-2.0), restricted to 1D regression with Gaussian-process priors and a Gaus
 
 ## Docker
 
-The `Dockerfile` in the repository root runs `python -m src.train` as its entry point:
+The `Dockerfile` in the repository root runs `python -m` as its entry point:
 
 ```bash
 docker buildx build --platform linux/amd64 -t pfn-train .
+
+mkdir outputs
+mkdir benchmarks
+
+# Training where the data is sampled from a GP with fixed parameters
+docker run --rm --gpus all \
+    -v "$PWD/configs:/app/configs:ro" \
+    -v "$PWD/outputs:/app/outputs" \
+    pfn-train src.train \
+    --config configs/linear_gp.yaml \
+    --output_dir outputs/test_run
+
+# Create a benchmark dataset that can be used to evaluate the model performance during training
+docker run --rm \
+    -v "$PWD/benchmarks:/app/benchmarks" \
+    pfn-train src.gp_benchmark create \
+    --output benchmarks/gp/gp_benchmark_v1.npz
+
+# Download the M4 dataset for more benchmarks
+docker run --rm \
+    -v "$PWD/benchmarks:/app/benchmarks" \
+    pfn-train src.download_m4 \
+    --frequencies Yearly \
+    --data_dir benchmarks/m4
 
 docker run --rm --gpus all \
     -v "$PWD/configs:/app/configs:ro" \
     -v "$PWD/benchmarks:/app/benchmarks:ro" \
     -v "$PWD/outputs:/app/outputs" \
-    pfn-train \
+    pfn-train src.train \
     --config configs/gp_hyperprior.yaml training.epochs=50 \
     --output_dir outputs/run1
 
@@ -27,7 +51,7 @@ docker run --rm --gpus all \
     -v "$PWD/configs:/app/configs:ro" \
     -v "$PWD/benchmarks:/app/benchmarks:ro" \
     -v "$PWD/outputs:/app/outputs" \
-    pfn-train \
+    pfn-train src.train \
     --resume outputs/run1
 ```
 
