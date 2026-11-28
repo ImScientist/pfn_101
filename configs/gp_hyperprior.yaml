@@ -44,6 +44,7 @@ training:
   eval_pos_sampling: weighted  # weighted | uniform
   seed: null  # null = random seed (chosen and recorded by train)
   device: null  # device for the model; null = default device (CUDA, MPS, then CPU)
+  amp: false  # bf16 mixed precision for the transformer (CUDA only); about 2x faster
   checkpoint_every: null  # save checkpoints/model_epoch_XXXX.pt every n epochs; null = epochs (only model.pt)
   tensorboard: true  # write TensorBoard logs to <output_dir>/tensorboard
   gp_benchmark: benchmarks/gp/gp_benchmark_v1_len256.npz  # exact-GP benchmark logged during training; null = none

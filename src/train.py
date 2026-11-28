@@ -65,6 +65,14 @@ def build_model(config: TrainConfig, decoder=None):
         min_var=m.min_var)
 
 
+def check_amp(device):
+    """`training.amp` (bf16 autocast) needs a CUDA device with bfloat16 support."""
+    if torch.device(device).type != 'cuda':
+        raise ValueError(f'training.amp requires a CUDA device, got {device}')
+    if not torch.cuda.is_bf16_supported():
+        raise ValueError('training.amp: this GPU does not support bfloat16')
+
+
 def ensure_seed(config):
     """Draw a random `config.training.seed` (in place) if it is None."""
     if config.training.seed is None:
@@ -135,6 +143,9 @@ def train(
 
     device = t.device or default_device
     print(f'Using {device} device')
+    if t.amp:
+        check_amp(device)
+        print('Using bf16 mixed precision (training.amp)')
 
     if t.gp_benchmark is not None:  # fail before training rather than after the first epochs
         if not os.path.isfile(t.gp_benchmark):
@@ -205,8 +216,9 @@ def train(
             single_eval_pos = single_eval_pos_gen()
             assert 0 <= single_eval_pos < bptt, f'single_eval_pos must be in [0, {bptt}), got {single_eval_pos}.'
 
-            # each (bptt - single_eval_pos, batch_size)
-            mean_pred, var_pred = model((x.to(device), y.to(device)), single_eval_pos=single_eval_pos)
+            # each (bptt - single_eval_pos, batch_size); float32 also with amp (the decoder runs in float32)
+            with torch.autocast(device_type=torch.device(device).type, dtype=torch.bfloat16, enabled=t.amp):
+                mean_pred, var_pred = model((x.to(device), y.to(device)), single_eval_pos=single_eval_pos)
             forward_time = time.time() - before_forward
 
             targets = targets[single_eval_pos:].to(device)
@@ -237,7 +249,7 @@ def train(
             print('-' * 89)
             print(
                 f'| end of epoch {epoch:3d} | time: {epoch_time:5.2f}s | mean loss {total_loss:5.2f} | '
-                f'lr {lr_epoch}'
+                f'lr {lr_epoch:.6f}'
                 f' data time {time_to_get_batch:5.2f} step time {step_time:5.2f}'
                 f' forward time {forward_time:5.2f}')
             print('-' * 89)
@@ -475,6 +487,8 @@ def main(argv=None):
         raise FileExistsError(f'{output_dir} already contains a model.pt (finished run); choose another --output_dir.')
     if config.training.gp_benchmark is not None and not os.path.isfile(config.training.gp_benchmark):
         raise FileNotFoundError(f'training.gp_benchmark: no such file: {config.training.gp_benchmark}')
+    if config.training.amp:
+        check_amp(config.training.device or default_device)
 
     if args.resume is not None:
         resume_state = load_training_state(output_dir)
