@@ -29,7 +29,9 @@ docker run --rm --gpus all \
 docker run --rm \
     -v "$PWD/benchmarks:/app/benchmarks" \
     pfn-train src.gp_benchmark create \
-    --output benchmarks/gp/gp_benchmark_v1.npz
+    --output benchmarks/gp/gp_benchmark_v1_len256.npz \
+    --seq_len 256 \
+    --context_sizes 0 1 2 4 8 16 32 64 128 192 240
 
 # Download the M4 dataset for more benchmarks
 docker run --rm \
@@ -364,7 +366,17 @@ python -m src.gp_benchmark evaluate --checkpoint outputs/my_run --output outputs
 python -m src.gp_benchmark create   # only to rebuild the file (bump VERSION when SUBSETS change)
 ```
 
-For every context size n (0, 1, 2, 4, 8, 16, 32, 48) the first n points are the context and the rest the
+`create` takes `--seq_len` (default 64), `--num_datasets` (default 256) and `--context_sizes` (default
+`0 1 2 4 8 16 32 48`, each < `seq_len`); all three are stored in the file. For models trained with a larger
+`training.bptt`, create a longer benchmark so that long contexts are tested too, and keep the 64-point file for
+comparisons with earlier runs:
+
+```bash
+python -m src.gp_benchmark create --output benchmarks/gp/gp_benchmark_v1_len256.npz --seq_len 256 \
+    --context_sizes 0 1 2 4 8 16 32 64 128 192 240
+```
+
+For every context size n (stored in the file; default 0, 1, 2, 4, 8, 16, 32, 48) the first n points are the context and the rest the
 queries. The exact posterior predictive is computed in float64 and compared with the PFN per query point:
 `kl` = KL(exact GP || PFN) (main metric), `nll_pfn`, `nll_gp`, `nll_gap = nll_pfn - nll_gp`, `mean_z` (RMS
 error of the mean in posterior standard deviations) and `log_var_ratio` (> 0: PFN too uncertain). The script

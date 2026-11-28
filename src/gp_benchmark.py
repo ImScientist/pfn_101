@@ -21,6 +21,8 @@ averaged over query points and datasets:
   - `log_var_ratio`: mean of log(var_pfn / var_gp) (> 0: the PFN is too uncertain, < 0: overconfident)
 
     python -m src.gp_benchmark create --output benchmarks/gp_benchmark_v1.npz
+    python -m src.gp_benchmark create --output benchmarks/gp_benchmark_v1_len256.npz --seq_len 256 \
+        --context_sizes 0 1 2 4 8 16 32 64 128 192 240
     python -m src.gp_benchmark evaluate --checkpoint outputs/my_run_1 [--output outputs/my_run_1/gp_benchmark.yaml]
 
 During training, `training.gp_benchmark=FILE` (see `src/train.py`) evaluates the benchmark every
@@ -113,8 +115,20 @@ def gp_posterior(covar, y, n):
     return mean, var
 
 
-def create_benchmark(path, seed=SEED, num_datasets=NUM_DATASETS, seq_len=SEQ_LEN):
-    """Sample all subsets exactly (Cholesky, float64, CPU) and save them as `.npz` (x, y as float32)."""
+def check_context_sizes(context_sizes, seq_len):
+    """Every context size must leave at least one query point: 0 <= n < seq_len."""
+    invalid = [n for n in context_sizes if not 0 <= n < seq_len]
+    if invalid:
+        raise ValueError(f'context sizes must be in [0, {seq_len}) (seq_len), got {invalid}')
+
+
+def create_benchmark(path, seed=SEED, num_datasets=NUM_DATASETS, seq_len=SEQ_LEN, context_sizes=CONTEXT_SIZES):
+    """Sample all subsets exactly (Cholesky, float64, CPU) and save them as `.npz` (x, y as float32).
+
+    `seq_len` and `context_sizes` (the default context sizes of `evaluate`) are stored in the metadata.
+    """
+    context_sizes = sorted(set(context_sizes))
+    check_context_sizes(context_sizes, seq_len)
     generator = torch.Generator().manual_seed(seed)
     arrays, subsets = {}, {}
     for name, overrides in SUBSETS.items():
@@ -134,7 +148,7 @@ def create_benchmark(path, seed=SEED, num_datasets=NUM_DATASETS, seq_len=SEQ_LEN
             subsets[key] = {'hyperparameters': hyperparameters, 'task': task}
     metadata = {
         'version': VERSION, 'seed': seed, 'num_datasets': num_datasets, 'seq_len': seq_len,
-        'context_sizes': list(CONTEXT_SIZES), 'subsets': subsets,
+        'context_sizes': context_sizes, 'subsets': subsets,
         'created': datetime.datetime.now().isoformat(timespec='seconds'),
         'torch': str(torch.__version__), 'gpytorch': str(gpytorch.__version__),
     }
@@ -176,6 +190,7 @@ def evaluate(model, benchmark_path, context_sizes=None):
     """
     metadata, subsets = load_benchmark(benchmark_path)
     context_sizes = list(context_sizes or metadata['context_sizes'])
+    check_context_sizes(context_sizes, metadata['seq_len'])
     device = next(model.parameters()).device
     results = {}
     for key, (x, y) in subsets.items():
@@ -221,6 +236,12 @@ def parse_args(argv=None):
     create = sub.add_parser('create', help='Sample the benchmark datasets and save them (.npz).')
     create.add_argument('--output', default=f'benchmarks/gp_benchmark_v{VERSION}.npz')
     create.add_argument('--seed', type=int, default=SEED)
+    create.add_argument('--seq_len', type=int, default=SEQ_LEN,
+                        help=f'Points per sequence (context + queries); default {SEQ_LEN}.')
+    create.add_argument('--num_datasets', type=int, default=NUM_DATASETS,
+                        help=f'Sequences per subset; default {NUM_DATASETS}.')
+    create.add_argument('--context_sizes', type=int, nargs='+', default=list(CONTEXT_SIZES),
+                        help=f'Context sizes evaluated by default (each < seq_len); default {list(CONTEXT_SIZES)}.')
     evaluate_ = sub.add_parser('evaluate', help='Evaluate a trained run on the benchmark.')
     evaluate_.add_argument('--checkpoint', required=True, help='Run folder or .pt file (see src.train.load_checkpoint).')
     evaluate_.add_argument('--benchmark', default=f'benchmarks/gp_benchmark_v{VERSION}.npz')
@@ -234,9 +255,10 @@ def main(argv=None):
     args = parse_args(argv)
     if args.command == 'create':
         os.makedirs(os.path.dirname(args.output) or '.', exist_ok=True)
-        metadata = create_benchmark(args.output, seed=args.seed)
+        metadata = create_benchmark(args.output, seed=args.seed, num_datasets=args.num_datasets,
+                                    seq_len=args.seq_len, context_sizes=args.context_sizes)
         print(f"Saved {len(metadata['subsets'])} subsets x {metadata['num_datasets']} datasets "
-              f"(seq_len {metadata['seq_len']}) to {args.output}")
+              f"(seq_len {metadata['seq_len']}, context sizes {metadata['context_sizes']}) to {args.output}")
         return
 
     from src.train import load_checkpoint
