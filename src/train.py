@@ -25,6 +25,7 @@ interrupted run with `python -m src.train --resume outputs/run1` (deleted when t
 """
 import argparse
 import datetime
+import logging
 import os
 import platform
 import random
@@ -38,6 +39,7 @@ from torch import nn
 
 from src import gp_benchmark, prior
 from src.config import TrainConfig, config_from_dict, config_to_dict, load_config, save_config
+from src.logging_setup import setup_logging
 from src.transformer import GaussianTransformerModel
 from src.utils import (
     default_device,
@@ -46,6 +48,8 @@ from src.utils import (
     get_uniform_single_eval_pos_sampler,
     get_weighted_single_eval_pos_sampler,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def build_model(config: TrainConfig, decoder=None):
@@ -104,7 +108,6 @@ def train(
         decoder=None,
         scheduler=get_cosine_schedule_with_warmup,
         load_weights_from_this_state_dict=None,
-        verbose=True,
         checkpoint_fn=None,
         epoch_fn=None,
         state_fn=None,
@@ -119,6 +122,9 @@ def train(
         (default: GP prior from `src/prior.py`)
     :param decoder: optional decoder factory `decoder(ninp, nhid, n_out)` (not part of the config)
     :param scheduler: factory `scheduler(optimizer, warmup_epochs, epochs)`, stepped once per epoch
+    Progress (seed, device, one line per epoch, benchmark results) is logged with level INFO, warnings with
+    WARNING (logger `src.train`; see `src.logging_setup.setup_logging`).
+
     :param checkpoint_fn: optional `checkpoint_fn(epoch, model, total_loss)`, called
         after every `config.training.checkpoint_every` epochs except the last one (the returned model is final)
     :param epoch_fn: optional `epoch_fn(epoch, metrics)` called after every epoch, e.g. `TensorBoardLogger.log_epoch`;
@@ -139,13 +145,13 @@ def train(
     # The single_eval_pos samplers use python's `random`, everything else uses torch.
     random.seed(t.seed)
     torch.manual_seed(t.seed)
-    print(f'Using seed {t.seed}')
+    logger.info(f'Using seed {t.seed}')
 
     device = t.device or default_device
-    print(f'Using {device} device')
+    logger.info(f'Using {device} device')
     if t.amp:
         check_amp(device)
-        print('Using bf16 mixed precision (training.amp)')
+        logger.info('Using bf16 mixed precision (training.amp)')
 
     benchmark = None
     if t.gp_benchmark is not None:  # fail before training rather than after the first epochs
@@ -154,10 +160,10 @@ def train(
         # The exact GP part does not depend on the model: computed once here, reused in every evaluation.
         before_prepare = time.time()
         benchmark = gp_benchmark.prepare(t.gp_benchmark)
-        print(f'Prepared gp_benchmark in {time.time() - before_prepare:.1f}s')
+        logger.info(f'Prepared gp_benchmark in {time.time() - before_prepare:.1f}s')
         benchmark_seq_len = benchmark.metadata['seq_len']
         if t.bptt < benchmark_seq_len:
-            print(f'Warning: training.bptt={t.bptt} < {benchmark_seq_len} (gp_benchmark seq_len); the benchmark '
+            logger.warning(f'training.bptt={t.bptt} < {benchmark_seq_len} (gp_benchmark seq_len); the benchmark '
                   f'contains sequences longer than those seen in training.')
 
     bptt = t.bptt
@@ -191,7 +197,7 @@ def train(
     lr = o.lr
     if lr is None:
         lr = get_openai_lr(model)
-        print(f"Using OpenAI max lr of {lr}.")
+        logger.info(f'Using OpenAI max lr of {lr}.')
 
     optimizer = torch.optim.Adam(model.parameters(), lr=lr)
     scheduler = scheduler(optimizer, o.warmup_epochs, epochs)
@@ -205,7 +211,7 @@ def train(
         set_rng_state(resume_state['rng'])
         start_epoch = resume_state['epoch'] + 1
         total_loss = resume_state['total_loss']
-        print(f'Resuming after epoch {resume_state["epoch"]}')
+        logger.info(f'Resuming after epoch {resume_state["epoch"]}')
 
     def train_epoch():
         model.train()
@@ -250,14 +256,9 @@ def train(
         epoch_time = time.time() - epoch_start_time
         lr_epoch = scheduler.get_last_lr()[0]
 
-        if verbose:
-            print('-' * 89)
-            print(
-                f'| end of epoch {epoch:3d} | time: {epoch_time:5.2f}s | mean loss {total_loss:5.2f} | '
-                f'lr {lr_epoch:.6f}'
-                f' data time {time_to_get_batch:5.2f} step time {step_time:5.2f}'
-                f' forward time {forward_time:5.2f}')
-            print('-' * 89)
+        logger.info(f'| end of epoch {epoch:3d} | time: {epoch_time:5.2f}s | mean loss {total_loss:5.2f} | '
+                    f'lr {lr_epoch:.6f} | data time {time_to_get_batch:5.2f} step time {step_time:5.2f}'
+                    f' forward time {forward_time:5.2f}')
 
         metrics = {'loss': total_loss, 'lr': lr_epoch,
                    'epoch_time': epoch_time, 'data_time': time_to_get_batch, 'step_time': step_time,
@@ -266,9 +267,8 @@ def train(
             model.eval()
             metrics['gp_benchmark'] = gp_benchmark.evaluate(model, benchmark)
             model.train()
-            if verbose:
-                summary = gp_benchmark.summarize(metrics['gp_benchmark'])
-                print(f"| gp benchmark (epoch {epoch}) | kl {summary['kl']:.4f} | nll_gap {summary['nll_gap']:.4f}")
+            summary = gp_benchmark.summarize(metrics['gp_benchmark'])
+            logger.info(f"| gp benchmark (epoch {epoch}) | kl {summary['kl']:.4f} | nll_gap {summary['nll_gap']:.4f}")
 
         if epoch_fn is not None:
             epoch_fn(epoch, metrics)
@@ -397,7 +397,7 @@ def save_intermediate_checkpoint(output_dir, config, metadata, epoch, model, tot
     """Write `output_dir/checkpoints/model_epoch_XXXX.pt` (same format as the final `model.pt`)."""
     path = os.path.join(output_dir, 'checkpoints', f'model_epoch_{epoch:04d}.pt')
     save_checkpoint(path, config, model, {**metadata, 'epoch': epoch, 'total_loss': total_loss})
-    print(f'Saved checkpoint to {path}')
+    logger.info(f'Saved checkpoint to {path}')
 
 
 def training_state_path(output_dir):
@@ -426,7 +426,7 @@ def save_run(output_dir, config, model, total_loss, metadata):
     save_config(config, os.path.join(output_dir, 'config.yaml'))
     with open(os.path.join(output_dir, 'metadata.yaml'), 'w') as f:
         yaml.safe_dump(metadata, f, sort_keys=False)
-    print(f'Saved run to {output_dir}')
+    logger.info(f'Saved run to {output_dir}')
 
 
 def load_checkpoint(path, device='cpu'):
@@ -511,7 +511,11 @@ def main(argv=None):
         save_config(config, os.path.join(output_dir, 'config.yaml'))
         metadata = run_metadata()
 
-    print('Config:\n' + yaml.safe_dump(config_to_dict(config), sort_keys=False))
+    # Appended on --resume, so train.log holds the history of all sessions.
+    setup_logging(os.path.join(output_dir, 'train.log'))
+    if args.resume is not None:
+        logger.info(f'Resuming {output_dir}')
+    logger.info('Config:\n' + yaml.safe_dump(config_to_dict(config), sort_keys=False))
 
     def checkpoint_fn(epoch, model, total_loss):
         save_intermediate_checkpoint(output_dir, config, metadata, epoch, model, total_loss)
@@ -519,17 +523,20 @@ def main(argv=None):
     def state_fn(epoch, state):
         save_training_state(output_dir, state, metadata)
 
-    logger = None
+    tb_logger = None
     if config.training.tensorboard:
-        logger = TensorBoardLogger(os.path.join(output_dir, 'tensorboard'), config, metadata,
-                                   resume_epoch=resume_state and resume_state['epoch'])
+        tb_logger = TensorBoardLogger(os.path.join(output_dir, 'tensorboard'), config, metadata,
+                                      resume_epoch=resume_state and resume_state['epoch'])
     try:
         total_loss, model = train(
-            config, checkpoint_fn=checkpoint_fn, epoch_fn=logger and logger.log_epoch, state_fn=state_fn,
+            config, checkpoint_fn=checkpoint_fn, epoch_fn=tb_logger and tb_logger.log_epoch, state_fn=state_fn,
             resume_state=resume_state)
+    except KeyboardInterrupt:
+        logger.warning(f'Interrupted; continue with --resume {output_dir}')
+        raise
     finally:
-        if logger is not None:
-            logger.close()
+        if tb_logger is not None:
+            tb_logger.close()
 
     save_run(output_dir, config, model, total_loss, metadata)
     os.remove(training_state_path(output_dir))  # the run is finished; model.pt is the final result

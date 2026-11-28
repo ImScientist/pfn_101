@@ -20,15 +20,19 @@ Run from the repository root:
 """
 import argparse
 import csv
+import logging
 import os
 
 import numpy as np
 import torch
 
 from src.inference import predict
+from src.logging_setup import setup_logging
 from src.train import load_checkpoint
 
 # frequency -> (horizon, seasonal period m)
+logger = logging.getLogger(__name__)
+
 M4_FREQUENCIES = {'Yearly': (6, 1), 'Quarterly': (8, 4), 'Monthly': (18, 12),
                   'Weekly': (13, 1), 'Daily': (14, 1), 'Hourly': (48, 24)}
 Z_95 = 1.959964
@@ -121,6 +125,7 @@ def parse_args(argv=None):
 
 def main(argv=None):
     args = parse_args(argv)
+    setup_logging()
     horizon, m = M4_FREQUENCIES[args.frequency]
     model, config, _ = load_checkpoint(args.checkpoint, device=args.device)
     bptt = config.training.bptt
@@ -133,9 +138,9 @@ def main(argv=None):
         ids, train, test = ids[:args.max_series], train[:args.max_series], test[:args.max_series]
     actual = np.stack(test)
     lengths = np.array([len(s) for s in train])
-    print(f'{args.frequency}: {len(train)} series, horizon {horizon}, training lengths {lengths.min()}..'
-          f'{lengths.max()} (median {int(np.median(lengths))}); context = last <= {max_context} points '
-          f'({(lengths > max_context).mean():.0%} of the series are truncated)')
+    logger.info(f'{args.frequency}: {len(train)} series, horizon {horizon}, training lengths {lengths.min()}..'
+                f'{lengths.max()} (median {int(np.median(lengths))}); context = last <= {max_context} points '
+                f'({(lengths > max_context).mean():.0%} of the series are truncated)')
 
     with torch.no_grad():
         mean, lower, upper, predictions, loc, scale_std = pfn_forecast(
@@ -144,7 +149,7 @@ def main(argv=None):
     scale = mase_scale(train, m)
     valid = np.isfinite(scale) & (scale > 0)
     if not valid.all():
-        print(f'Skipping {(~valid).sum()} series with a MASE scale of 0 or undefined.')
+        logger.warning(f'Skipping {(~valid).sum()} series with a MASE scale of 0 or undefined.')
 
     forecasts = {'PFN (mean)': mean, **naive_forecasts(train, horizon, m)}
     reference = 'Naive' if m == 1 else 'Seasonal naive'
@@ -175,7 +180,7 @@ def main(argv=None):
                 for h in range(horizon):
                     writer.writerow([series_id, h + 1, f'{mean[i, h]:.6g}', f'{lower[i, h]:.6g}',
                                      f'{upper[i, h]:.6g}', f'{actual[i, h]:.6g}'])
-        print(f'Saved forecasts to {args.save_predictions}')
+        logger.info(f'Saved forecasts to {args.save_predictions}')
 
 
 if __name__ == '__main__':
