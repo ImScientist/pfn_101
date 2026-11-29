@@ -25,15 +25,14 @@ class BaseTransformerModel(nn.Module):
       model prediction returned by `forward`
     - attribute `criterion`: loss module matching that prediction
 
-    :param n_out: number of raw outputs of the decoder per query point
-    :param decoder: optional factory `decoder(ninp, nhid, n_out)`; default is an MLP
+    :param n_out: number of raw outputs of the decoder (MLP `ninp -> nhid -> n_out`) per query point
     """
 
     def __init__(
             self,
             encoder, ninp, nhead, nhid, nlayers, n_out,
             dropout=0.0,
-            y_encoder=None, decoder=None,
+            y_encoder=None,
             input_normalization=False
     ):
         super().__init__()
@@ -44,12 +43,7 @@ class BaseTransformerModel(nn.Module):
         self.n_out = n_out
         self.encoder = encoder
         self.y_encoder = y_encoder
-        self.decoder = (
-            decoder(ninp, nhid, n_out) if decoder is not None
-            else nn.Sequential(nn.Linear(ninp, nhid),
-                               nn.GELU(),
-                               nn.Linear(nhid, n_out))
-        )
+        self.decoder = nn.Sequential(nn.Linear(ninp, nhid), nn.GELU(), nn.Linear(nhid, n_out))
         self.input_ln = SeqBN(ninp) if input_normalization else None
         self.criterion = None  # set by subclasses
 
