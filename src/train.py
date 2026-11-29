@@ -171,19 +171,12 @@ def train(
                    'uniform': get_uniform_single_eval_pos_sampler}[t.eval_pos_sampling]
     single_eval_pos_gen = get_sampler(t.max_eval_pos or bptt)
 
-    prior_kwargs = {'num_features': p.num_features,
-                    'equidistant_x': p.equidistant_x,
-                    'sampling_method': p.sampling_method,
-                    'basis_tol': p.basis_tol,
-                    'forecast_prob': p.forecast_prob,
-                    'hyperparameters': p.hyperparameters}
-    if p.device is not None:
-        prior_kwargs['device'] = p.device
+    # All fields of `PriorConfig` (shallow: `hyperparameters` stays a `GPHyperparameters`); device None = default
     dl = priordataloader_class(
         num_steps=steps_per_epoch,
         batch_size=t.batch_size,
         seq_len=bptt,
-        **prior_kwargs)
+        **dict(p))
 
     model = build_model(config)
 

@@ -213,7 +213,8 @@ The two methods produce different batches for the same seed. To reproduce a run 
 `sampling_method` existed, set `prior.sampling_method=cholesky`.
 
 **Custom priors.** Any function `get_batch(batch_size, seq_len, num_features, **kwargs) -> (x, y, target_y)`
-with the shapes above can be wrapped with `src.utils.get_batch_to_dataloader` and passed to
+with the shapes above (`train` passes all fields of `config.prior` as keyword arguments, `device=None` meaning
+the default device) can be wrapped with `src.utils.get_batch_to_dataloader` and passed to
 `train(config, priordataloader_class=...)`.
 
 ## The model (`transformer.py`)
