@@ -239,7 +239,7 @@ def get_batch(
         batch_size,
         seq_len: int,
         num_features: int,
-        device=default_device,
+        device: str | torch.device | None = None,
         hyperparameters: GPHyperparameters | dict | None = None,
         equidistant_x: bool = False,
         sampling_method: str = 'auto',
@@ -253,6 +253,7 @@ def get_batch(
     `sample_hyperparameters`, so a hyperparameter given as a distribution varies from dataset to dataset
     (fixed numbers reproduce a single GP prior).
 
+    :param device: device for sampling; `None` = `default_device` (CUDA, MPS, then CPU)
     :param hyperparameters: `GPHyperparameters`, or a dict validated into one (missing keys take the
         `GPHyperparameters` defaults, unknown keys and invalid values raise); `None` = all defaults
     :param sampling_method: 'cholesky' (exact, any `num_features`, O(seq_len^3)), 'basis' (`sample_basis_1d`,
@@ -265,6 +266,8 @@ def get_batch(
         (already sorted).
     :return: x: (seq_len, batch_size, num_features), y and target_y (identical): (seq_len, batch_size)
     """
+    if device is None:
+        device = default_device
     if not isinstance(hyperparameters, GPHyperparameters):
         hyperparameters = GPHyperparameters.model_validate(hyperparameters or {})
     if sampling_method == 'auto':

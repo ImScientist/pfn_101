@@ -91,8 +91,9 @@ def get_batch_to_dataloader(get_batch_method_):
     (argument `priordataloader_class`).
 
     Interface of the returned class (any class with this interface can be passed to `train.train`):
-      - `__init__(num_steps, **get_batch_kwargs)`; `train.train` passes `batch_size`, `seq_len` and the
-        prior settings (`num_features`, `equidistant_x`, ...) as keyword arguments
+      - `__init__(num_steps, **get_batch_kwargs)`; `train.train` passes `batch_size`, `seq_len` and all fields
+        of `PriorConfig` (`num_features`, `equidistant_x`, `device` (None = default device), ...) as keyword
+        arguments
       - `__len__()`: `num_steps`
       - `__iter__()`: yields `num_steps` batches `((x, y), target_y)` with x: (seq_len, batch_size,
         num_features), y and target_y: (seq_len, batch_size), i.e. a single scalar output per point

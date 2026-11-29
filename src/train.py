@@ -52,7 +52,7 @@ from src.utils import (
 logger = logging.getLogger(__name__)
 
 
-def build_model(config: TrainConfig, decoder=None):
+def build_model(config: TrainConfig):
     """Create the (untrained) `GaussianTransformerModel` described by `config`."""
     m = config.model
 
@@ -64,7 +64,6 @@ def build_model(config: TrainConfig, decoder=None):
         nlayers=m.nlayers,
         dropout=m.dropout,
         y_encoder=nn.Linear(1, m.emsize),
-        decoder=decoder,
         input_normalization=m.input_normalization,
         min_var=m.min_var)
 
@@ -105,7 +104,6 @@ def set_rng_state(state):
 def train(
         config: TrainConfig | None = None,
         priordataloader_class=prior.DataLoader,
-        decoder=None,
         scheduler=get_cosine_schedule_with_warmup,
         load_weights_from_this_state_dict=None,
         checkpoint_fn=None,
@@ -120,7 +118,6 @@ def train(
         so the config always records the seed that was used.
     :param priordataloader_class: DataLoader class of the prior, constructed with `config.prior`
         (default: GP prior from `src/prior.py`)
-    :param decoder: optional decoder factory `decoder(ninp, nhid, n_out)` (not part of the config)
     :param scheduler: factory `scheduler(optimizer, warmup_epochs, epochs)`, stepped once per epoch
     Progress (seed, device, one line per epoch, benchmark results) is logged with level INFO, warnings with
     WARNING (logger `src.train`; see `src.logging_setup.setup_logging`).
@@ -174,21 +171,14 @@ def train(
                    'uniform': get_uniform_single_eval_pos_sampler}[t.eval_pos_sampling]
     single_eval_pos_gen = get_sampler(t.max_eval_pos or bptt)
 
-    prior_kwargs = {'num_features': p.num_features,
-                    'equidistant_x': p.equidistant_x,
-                    'sampling_method': p.sampling_method,
-                    'basis_tol': p.basis_tol,
-                    'forecast_prob': p.forecast_prob,
-                    'hyperparameters': p.hyperparameters}
-    if p.device is not None:
-        prior_kwargs['device'] = p.device
+    # All fields of `PriorConfig` (shallow: `hyperparameters` stays a `GPHyperparameters`); device None = default
     dl = priordataloader_class(
         num_steps=steps_per_epoch,
         batch_size=t.batch_size,
         seq_len=bptt,
-        **prior_kwargs)
+        **dict(p))
 
-    model = build_model(config, decoder=decoder)
+    model = build_model(config)
 
     if load_weights_from_this_state_dict is not None:
         model.load_state_dict(load_weights_from_this_state_dict)
@@ -231,7 +221,8 @@ def train(
             losses = model.criterion(mean_pred, targets, var=var_pred)  # (num_queries, batch_size)
 
             loss = losses.mean()
-            loss.backward()
+            # Divided by k: the k accumulated gradients add up to the gradient of one batch of k * batch_size.
+            (loss / aggregate_k_gradients).backward()
             if batch % aggregate_k_gradients == aggregate_k_gradients - 1:
                 torch.nn.utils.clip_grad_norm_(model.parameters(), 1.)
                 optimizer.step()
