@@ -15,13 +15,15 @@ Run from the repository root, e.g.:
 
 The run folder `--output_dir` (required) contains `config.yaml` (resolved config, reusable with `--config`;
 written at the start),
-`metadata.yaml` (git commit, library versions, final losses), `model.pt` (see `load_checkpoint`) and
+`metadata.yaml` (git commit, library versions, final losses and gp_benchmark summary), `model.pt`
+(see `load_checkpoint`) and
 `tensorboard/` (view with `tensorboard --logdir outputs`; disable with `training.tensorboard=false`).
 With `training.checkpoint_every=n`, `checkpoints/model_epoch_XXXX.pt` is also written every n epochs (same format).
 With `training.gp_benchmark=FILE`, the exact-GP benchmark (`src/gp_benchmark.py`) is evaluated every
 `training.gp_benchmark_every` epochs and after the last one, and logged to TensorBoard.
 While training, `checkpoints/last.pt` holds the full training state after the last completed epoch; continue an
 interrupted run with `python -m src.train --resume outputs/run1` (deleted when the run finishes).
+From Python (e.g. `src/hpo.py`), `run(output_dir, config)` does the same as the CLI and returns the final results.
 """
 import argparse
 import datetime
@@ -448,22 +450,27 @@ def parse_args(argv=None):
     return args
 
 
-def main(argv=None):
-    args = parse_args(argv)
-    output_dir = args.output_dir
-    resume_state = None
-    if args.resume is not None:
+def run(output_dir, config=None, resume=False, epoch_fn=None):
+    """Train with the run folder bookkeeping of the CLI (see the module docstring): `config.yaml`, `train.log`,
+    TensorBoard, checkpoints, `checkpoints/last.pt` while training and `model.pt`/`metadata.yaml` at the end.
+
+    :param output_dir: run folder; must not contain a finished run (`model.pt`) or, unless `resume`, an interrupted one
+    :param config: resolved `TrainConfig` of a new run; None with `resume` (the run's `config.yaml` is used)
+    :param resume: continue the interrupted run in `output_dir` from `checkpoints/last.pt`
+    :param epoch_fn: optional `epoch_fn(epoch, metrics)` (see `train`), called after the TensorBoard logging of the
+        epoch; an exception raised in it stops training, leaving `output_dir` as an interrupted run
+    :return: (model on CPU, results): `results['loss']` = mean loss of the last epoch, `results['gp_benchmark']` =
+        `gp_benchmark.summarize` of the last evaluation (after the last epoch) or None without `training.gp_benchmark`;
+        both are also written to `metadata.yaml`
+    """
+    if resume == (config is not None):
+        raise ValueError('give either a config (new run) or resume=True (the run continues with its own config)')
+    if resume:
         if not os.path.isfile(training_state_path(output_dir)):
             finished = os.path.exists(os.path.join(output_dir, 'model.pt'))
             raise FileNotFoundError(f'{training_state_path(output_dir)} not found: nothing to resume'
                                     + (' (the run is finished: model.pt exists).' if finished else '.'))
         config = load_config(os.path.join(output_dir, 'config.yaml'))
-    else:
-        config = load_config(*args.config, overrides=args.overrides)
-
-    if args.print_config:
-        print(yaml.safe_dump(config_to_dict(config), sort_keys=False), end='')
-        return
 
     # Fail before training rather than after it.
     if os.path.exists(os.path.join(output_dir, 'model.pt')):
@@ -473,7 +480,8 @@ def main(argv=None):
     if config.training.amp:
         check_amp(config.training.device or default_device)
 
-    if args.resume is not None:
+    resume_state = None
+    if resume:
         resume_state = load_training_state(output_dir)
         metadata = resume_state.pop('metadata')
         new_session = run_metadata()
@@ -491,7 +499,7 @@ def main(argv=None):
 
     # Appended on --resume, so train.log holds the history of all sessions.
     setup_logging(os.path.join(output_dir, 'train.log'))
-    if args.resume is not None:
+    if resume:
         logger.info(f'Resuming {output_dir}')
     logger.info('Config:\n' + yaml.safe_dump(config_to_dict(config), sort_keys=False))
 
@@ -505,9 +513,20 @@ def main(argv=None):
     if config.training.tensorboard:
         tb_logger = TensorBoardLogger(os.path.join(output_dir, 'tensorboard'), config, metadata,
                                       resume_epoch=resume_state and resume_state['epoch'])
+    last_benchmark = None
+
+    def all_epoch_fns(epoch, metrics):
+        nonlocal last_benchmark
+        if 'gp_benchmark' in metrics:
+            last_benchmark = gp_benchmark.summarize(metrics['gp_benchmark'])
+        if tb_logger is not None:
+            tb_logger.log_epoch(epoch, metrics)
+        if epoch_fn is not None:
+            epoch_fn(epoch, metrics)
+
     try:
         total_loss, model = train(
-            config, checkpoint_fn=checkpoint_fn, epoch_fn=tb_logger and tb_logger.log_epoch, state_fn=state_fn,
+            config, checkpoint_fn=checkpoint_fn, epoch_fn=all_epoch_fns, state_fn=state_fn,
             resume_state=resume_state)
     except KeyboardInterrupt:
         logger.warning(f'Interrupted; continue with --resume {output_dir}')
@@ -516,10 +535,26 @@ def main(argv=None):
         if tb_logger is not None:
             tb_logger.close()
 
+    if last_benchmark is not None:
+        metadata['gp_benchmark'] = last_benchmark
     save_run(output_dir, config, model, total_loss, metadata)
     os.remove(training_state_path(output_dir))  # the run is finished; model.pt is the final result
     if not os.listdir(os.path.dirname(training_state_path(output_dir))):
         os.rmdir(os.path.dirname(training_state_path(output_dir)))  # no intermediate checkpoints
+    return model, {'loss': total_loss, 'gp_benchmark': last_benchmark}
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    if args.resume is not None:
+        run(args.resume, resume=True)
+        return
+
+    config = load_config(*args.config, overrides=args.overrides)
+    if args.print_config:
+        print(yaml.safe_dump(config_to_dict(config), sort_keys=False), end='')
+        return
+    run(args.output_dir, config)
 
 
 if __name__ == '__main__':
