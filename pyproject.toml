@@ -33,6 +33,10 @@ legacy = [
     "openml>=0.15.1",
     "blitz-bayesian-pytorch>=0.2.8",
 ]
+# Hyperparameter optimization (`src/hpo.py`). Install with `uv sync --extra hpo`.
+hpo = [
+    "optuna>=5.1.0",
+]
 
 [dependency-groups]
 # Notebook / plotting tools; installed by `uv sync` by default (also in the Docker image), excluded with `--no-dev`.
