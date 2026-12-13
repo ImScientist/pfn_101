@@ -52,7 +52,7 @@ import yaml
 
 from src.config import GPHyperparameters
 from src.logging_setup import setup_logging
-from src.prior import dot_product_rbf_covariance
+from src.prior import kernel_covariance
 from src.utils import default_device
 
 logger = logging.getLogger(__name__)
@@ -99,7 +99,7 @@ def prior_covariance(x, hyperparameters):
         v = hyperparameters[name]
         return None if v is None else torch.full((batch_size,), float(v), dtype=torch.float64)
 
-    covar = dot_product_rbf_covariance(x[..., None], *(full(name) for name in _KERNEL_ARGS))
+    covar = kernel_covariance(x[..., None], *(full(name) for name in _KERNEL_ARGS))
 
     return covar + hyperparameters['noise'] * torch.eye(n, dtype=torch.float64)
 
