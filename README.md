@@ -11,17 +11,17 @@ Apache-2.0), restricted to 1D regression with Gaussian-process priors and a Gaus
 
 - [Quickstart](#quickstart)
 - [Configuration](#configuration)
-  - [Sections](#sections)
-  - [GP hyperparameters](#gp-hyperparameters-priorhyperparameters)
+    - [Sections](#sections)
+    - [GP hyperparameters](#gp-hyperparameters-priorhyperparameters)
 - [Additional information](#additional-information)
-  - [Create a benchmark dataset](#create-a-benchmark-dataset)
-  - [Resume training after an interruption](#resume-training-after-an-interruption)
+    - [Create a benchmark dataset](#create-a-benchmark-dataset)
+    - [Resume training after an interruption](#resume-training-after-an-interruption)
 - [Origin, license and citation](#origin-license-and-citation)
 
 ## Quickstart
 
-One can train a PFN by using data generated from a Gaussian process with fixed kernel parameters. All available settings 
-can be modified from a config file, like `configs/linear_gp.yaml` and, eventually, be overwritten with command line 
+One can train a PFN by using data generated from a Gaussian process with fixed kernel parameters. All available settings
+can be modified from a config file, like `configs/linear_gp.yaml` and, eventually, be overwritten with command line
 arguments as demonstrated in the example below where the training epochs were changed from 50 to 22:
 
 ```shell
@@ -31,17 +31,30 @@ docker run --rm --gpus all \
     -v "$PWD/configs:/app/configs:ro" \
     -v "$PWD/outputs:/app/outputs" \
     pfn-train src.train \
-    --config configs/linear_gp.yaml \
-    training.epochs=22 \
-    --output_dir outputs/test_run
+      --config configs/linear_gp.yaml training.epochs=22 \
+      --output_dir outputs/test_run
 ```
 
 To see the relevant training metrics through TensorBoard, execute:
+
 ```shell
 tensorboard --logdir outputs                    # all runs; open http://localhost:6006
 tensorboard --logdir outputs/run5/tensorboard   # a single run
 ```
 
+To run a Jupyter Notebook, execute:
+
+```shell
+docker run --rm -it --gpus all \
+    -v "$PWD/configs:/app/configs:ro" \
+    -v "$PWD/outputs:/app/outputs" \
+    -v "$PWD/notebooks:/app/notebooks" \
+    -v "$PWD/src:/app/src:ro" \
+    -e PYTHONPATH=/app \
+    -p 8888:8888 \
+    --entrypoint jupyter \
+    pfn-train notebook --ip=0.0.0.0 --port=8888 --no-browser --notebook-dir=/app
+```
 
 ## Configuration
 
@@ -51,7 +64,8 @@ A configuration is assembled as follows in `src/config.py` (later wins):
 2. dotted overrides `key.sub=value`.
 
 Pydantic then validates the result and fills in the defaults of `TrainConfig` for anything missing.
-Unknown keys, wrong types and violated constraints raise a `pydantic.ValidationError` that names every problem with its path, e.g. `model.emsize (100) must be divisible by nhead (3)`.
+Unknown keys, wrong types and violated constraints raise a `pydantic.ValidationError` that names every problem with its
+path, e.g. `model.emsize (100) must be divisible by nhead (3)`.
 
 ```python
 from src.config import load_config, save_config, TrainConfig
@@ -98,7 +112,7 @@ are not checked on assignment. They are checked by `load_config`, `config_from_d
 |            | `amp`                   | false     | bf16 mixed precision (autocast) for the transformer in training steps; CUDA only (about 2x faster on an RTX 3090 for `bptt=256`). The decoder and the loss stay in float32, the benchmark evaluation runs in float32.                   |
 |            | `checkpoint_every`      | null      | Save `checkpoints/model_epoch_XXXX.pt` in the run folder every n epochs. null = `epochs`, i.e. only the final `model.pt`.                                                                                                               |
 |            | `tensorboard`           | true      | Write TensorBoard logs (losses, learning rate, config) to `<output_dir>/tensorboard/`.                                                                                                                                                  |
-|            | `gp_benchmark`          | null      | Path of an exact-GP benchmark file (e.g. `benchmarks/gp_benchmark_v1.npz`) evaluated during training; the results are logged (train.log) and written to TensorBoard. null = no evaluation.                                                        |
+|            | `gp_benchmark`          | null      | Path of an exact-GP benchmark file (e.g. `benchmarks/gp_benchmark_v1.npz`) evaluated during training; the results are logged (train.log) and written to TensorBoard. null = no evaluation.                                              |
 |            | `gp_benchmark_every`    | null      | Evaluate `gp_benchmark` every n epochs and after the last epoch. null = `epochs`, i.e. only after the last epoch.                                                                                                                       |
 
 ### GP hyperparameters (`prior.hyperparameters`)
@@ -127,8 +141,8 @@ and `y = f(x) + eps` with `eps ~ N(0, noise)`. The GP has zero mean.
 | `periodic_lengthscale` | null    | Smoothness within one period (small = more harmonics); > 0 if the periodic part is on. Note: gpytorch's `PeriodicKernel` does not square its lengthscale, so its lengthscale equals `periodic_lengthscale²`. |
 | `periodic_decay`       | null    | Lengthscale of the optional RBF factor that makes the periodic part *locally* periodic; null = exactly periodic.                                                                                             |
 
-Every hyperparameter is either a fixed number or a distribution that is sampled
-**independently for every dataset** in a batch, so the PFN learns to infer the hyperparameters from the
+Every hyperparameter is either a fixed number or a distribution that is sampled **independently for every dataset** in a
+batch, so the PFN learns to infer the hyperparameters from the
 context points. At the moment, only (zero-inflated) uniform and log-uniform distributions are supported:
 
 ```yaml
@@ -142,12 +156,14 @@ switches a kernel part off for a fraction of the datasets. It is allowed for `va
 `rbf_outputscale` and `periodic_outputscale`. Fields that must be positive (`noise`, lengthscales,
 `period`, `periodic_decay`) reject it.
 
-
 ## Additional information
 
 ### Create a benchmark dataset
 
-One can create a benchmark dataset that can be used to evaluate the model performance during training or to compare models. To use the benchmark during training update the `training.gp_benchmark` and `training.gp_benchmark_every` elements in the config file.
+One can create a benchmark dataset that can be used to evaluate the model performance during training or to compare
+models. To use the benchmark during training update the `training.gp_benchmark` and `training.gp_benchmark_every`
+elements in the config file.
+
 ```shell
 # Create a benchmark dataset
 docker run --rm \
@@ -158,15 +174,13 @@ docker run --rm \
     --context_sizes 0 1 2 4 8 16 32 64 128 192 240
 ```
 
-  | Argument | Default | Description |
-  |---|---|---|
-  | `--output` | `benchmarks/gp_benchmark_v1.npz` | Path of the benchmark file. Missing folders are created; an existing file is overwritten. |
-  | `--seed` | `0` | Random seed used to sample the datasets. |
-  | `--seq_len` | `64` | Points per sequence (context + queries). |
-  | `--num_datasets` | `256` | Sequences per subset (there are 16 subsets: 8 hyperparameter settings x 2 tasks). |
-  | `--context_sizes` | `0 1 2 4 8 16 32 48` | Space-separated context sizes, each in `[0, seq_len)`. Stored in the file and used by `evaluate` unless overridden there. |
-
-
+| Argument          | Default                          | Description                                                                                                               |
+|-------------------|----------------------------------|---------------------------------------------------------------------------------------------------------------------------|
+| `--output`        | `benchmarks/gp_benchmark_v1.npz` | Path of the benchmark file. Missing folders are created; an existing file is overwritten.                                 |
+| `--seed`          | `0`                              | Random seed used to sample the datasets.                                                                                  |
+| `--seq_len`       | `64`                             | Points per sequence (context + queries).                                                                                  |
+| `--num_datasets`  | `256`                            | Sequences per subset (there are 16 subsets: 8 hyperparameter settings x 2 tasks).                                         |
+| `--context_sizes` | `0 1 2 4 8 16 32 48`             | Space-separated context sizes, each in `[0, seq_len)`. Stored in the file and used by `evaluate` unless overridden there. |
 
 ### Resume training after an interruption
 
@@ -179,22 +193,21 @@ docker run --rm --gpus all \
     --resume outputs/run1
 ```
 
-
 ## Origin, license and citation
 
 The code started as a minimal, refactored subset of
 [automl/TransformersCanDoBayesianInference](https://github.com/automl/TransformersCanDoBayesianInference),
 which is licensed under the Apache License 2.0. This project is distributed under the same license.
 
-| File                                                                               | Origin                                                                                                      |
-|------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------|
-| `transformer.py`                                                                   | Copied from the original `transformer.py` and modified (positional encodings removed, Gaussian head).       |
-| `train.py`                                                                         | Refactored from the original `train.py` (configs, run folders, checkpoints, resume, TensorBoard).           |
-| `utils.py`                                                                         | Parts copied and simplified from the original `utils.py` (LR schedule, `SeqBN`, `get_batch_to_dataloader`). |
-| `prior.py`                                                                         | New, but follows the `get_batch` interface of the original `priors/fast_gp.py`.                             |
+| File             | Origin                                                                                                      |
+|------------------|-------------------------------------------------------------------------------------------------------------|
+| `transformer.py` | Copied from the original `transformer.py` and modified (positional encodings removed, Gaussian head).       |
+| `train.py`       | Refactored from the original `train.py` (configs, run folders, checkpoints, resume, TensorBoard).           |
+| `utils.py`       | Parts copied and simplified from the original `utils.py` (LR schedule, `SeqBN`, `get_batch_to_dataloader`). |
+| `prior.py`       | New, but follows the `get_batch` interface of the original `priors/fast_gp.py`.                             |
 
-Apache-2.0 obligations when redistributing: keep the license text (`LICENSE`), keep the attribution notes
-(this section and the module docstrings of the derived files) and state that the derived files were modified.
+Apache-2.0 obligations when redistributing: keep the license text (`LICENSE`), keep the attribution notes (this section
+and the module docstrings of the derived files) and state that the derived files were modified.
 The original repository has no NOTICE file, so there is no NOTICE to carry over.
 
 The M4 data downloaded by `download_m4.py` are not part of this project; they come from

@@ -87,9 +87,11 @@ _KERNEL_ARGS = ('variance', 'rbf_outputscale', 'rbf_lengthscale', 'bias', 'perio
 def prior_covariance(x, hyperparameters):
     """Covariance of y (kernel + noise) in float64.
 
-    :param x: (num_datasets, n), :param hyperparameters: dict of fixed values (as stored in the benchmark)
+    :param x: (num_datasets, n)
+    :param hyperparameters: dict of fixed values (as stored in the benchmark)
     :return: (num_datasets, n, n)
     """
+
     x = x.to(torch.float64)
     batch_size, n = x.shape
 
@@ -98,30 +100,50 @@ def prior_covariance(x, hyperparameters):
         return None if v is None else torch.full((batch_size,), float(v), dtype=torch.float64)
 
     covar = dot_product_rbf_covariance(x[..., None], *(full(name) for name in _KERNEL_ARGS))
+
     return covar + hyperparameters['noise'] * torch.eye(n, dtype=torch.float64)
 
 
 def gp_posterior(covar, y, n):
-    """Exact posterior predictive of y at positions n.. given y at positions ..n (float64).
+    """Exact posterior predictive of y at positions n... given y at positions 0...n-1.
 
-    :param covar: (num_datasets, seq_len, seq_len) covariance of y; :param y: (num_datasets, seq_len)
+    Y = [[Y_c],
+         [Y_q]]
+
+    K = [[K_cc, K_cq],
+         [K_qc, K_qq]]
+
+    Y ~ N(0, K)
+    Y_q | Y_c ~ N(mu_q, SIG_{q|c})
+
+    SIG_{q|c} = K_qq - K_qc @ K^{-1}_cc @ K_cq
+    mu_q      = K_qc @ K^{-1}_cc @ Y_c
+
+    :param covar: (num_datasets, seq_len, seq_len) covariance of y;
+    :param y: (num_datasets, seq_len)
+    :param n:
     :return: mean, var, each (num_datasets, seq_len - n)
     """
+
     y = y.to(torch.float64)
     k_qq = covar[:, n:, n:].diagonal(dim1=-2, dim2=-1)
     if n == 0:
         return torch.zeros_like(k_qq), k_qq
-    chol = torch.linalg.cholesky(covar[:, :n, :n])
+
+    chol = torch.linalg.cholesky(covar[:, :n, :n])  # K_cc = L @ L.T
     k_cq = covar[:, :n, n:]
-    a = torch.cholesky_solve(y[:, :n, None], chol)  # K_cc^-1 y_c
-    v = torch.linalg.solve_triangular(chol, k_cq, upper=False)  # L^-1 K_cq
+    a = torch.cholesky_solve(y[:, :n, None], chol)  # K_cc @ a = y_c;  a = K_cc^-1 y_c
+    v = torch.linalg.solve_triangular(chol, k_cq, upper=False)  # L @ v = K_cq ; v = L^-1 K_cq
+
     mean = (k_cq.transpose(-1, -2) @ a).squeeze(-1)
     var = k_qq - v.square().sum(-2)
+
     return mean, var
 
 
 def check_context_sizes(context_sizes, seq_len):
     """Every context size must leave at least one query point: 0 <= n < seq_len."""
+
     invalid = [n for n in context_sizes if not 0 <= n < seq_len]
     if invalid:
         raise ValueError(f'context sizes must be in [0, {seq_len}) (seq_len), got {invalid}')
@@ -214,6 +236,7 @@ def prepare(benchmark_path, context_sizes=None):
     """Load a benchmark file and compute the exact GP posterior predictive (float64, CPU) for every subset and
     context size (default: those stored in the file). Pass the result to `evaluate` instead of the path to avoid
     recomputing it."""
+
     metadata, data = load_benchmark(benchmark_path)
     context_sizes = list(context_sizes or metadata['context_sizes'])
     check_context_sizes(context_sizes, metadata['seq_len'])
@@ -293,7 +316,8 @@ def parse_args(argv=None):
     create.add_argument('--context_sizes', type=int, nargs='+', default=list(CONTEXT_SIZES),
                         help=f'Context sizes evaluated by default (each < seq_len); default {list(CONTEXT_SIZES)}.')
     evaluate_ = sub.add_parser('evaluate', help='Evaluate a trained run on the benchmark.')
-    evaluate_.add_argument('--checkpoint', required=True, help='Run folder or .pt file (see src.train.load_checkpoint).')
+    evaluate_.add_argument('--checkpoint', required=True,
+                           help='Run folder or .pt file (see src.train.load_checkpoint).')
     evaluate_.add_argument('--benchmark', default=f'benchmarks/gp_benchmark_v{VERSION}.npz')
     evaluate_.add_argument('--context_sizes', type=int, nargs='+', help='Default: those of the benchmark file.')
     evaluate_.add_argument('--device', default=default_device)
@@ -309,7 +333,7 @@ def main(argv=None):
         metadata = create_benchmark(args.output, seed=args.seed, num_datasets=args.num_datasets,
                                     seq_len=args.seq_len, context_sizes=args.context_sizes)
         logger.info(f"Saved {len(metadata['subsets'])} subsets x {metadata['num_datasets']} datasets "
-              f"(seq_len {metadata['seq_len']}, context sizes {metadata['context_sizes']}) to {args.output}")
+                    f"(seq_len {metadata['seq_len']}, context sizes {metadata['context_sizes']}) to {args.output}")
         return
 
     from src.train import load_checkpoint
@@ -317,7 +341,7 @@ def main(argv=None):
     seq_len = load_benchmark(args.benchmark)[0]['seq_len']
     if config.training.bptt < seq_len:
         logger.warning(f'The model was trained on sequences of length {config.training.bptt} < {seq_len} '
-              f'(benchmark seq_len); longer sequences are outside its training distribution.')
+                       f'(benchmark seq_len); longer sequences are outside its training distribution.')
     results = evaluate(model, args.benchmark, args.context_sizes)
     print(format_results(results))
     if args.output:
