@@ -1,13 +1,12 @@
 # Linear-trend GP prior on an equidistant 1D grid.
-# Every available setting is listed with a short explanation. Values marked "(changed)" differ from the defaults
-# in `src/config.py` (the single source of defaults and constraints); all others are the defaults, so deleting a
-# line leaves the config unchanged. Print the resolved config with
-#   python -m src.train --config configs/quickstart_linear_gp.yaml --print_config
+# Every available setting is listed with a short explanation; `src/config.py` holds the defaults and constraints.
+# Print the resolved config with
+#   python -m src.train --config configs/linear_gp.yaml --print_config
 # Any value can be overridden on the command line, e.g. `training.epochs=5 prior.hyperparameters.noise=0.1`.
 
 prior:                          # the GP prior the training datasets are sampled from (`src/prior.py`)
   num_features: 1               # input dimension of x
-  equidistant_x: true           # (changed) x on an equidistant grid instead of uniform random; needs num_features: 1
+  equidistant_x: true           # x on an equidistant grid instead of uniform random; needs num_features: 1
   device: null                  # device for sampling the prior; null = same rule as the model (CUDA, MPS, then CPU)
   sampling_method: auto         # auto | basis | cholesky; auto = basis if num_features == 1 else cholesky
   basis_tol: 1.0e-4             # accuracy of the 'basis' method, between 1e-6 and 0.1
@@ -17,11 +16,11 @@ prior:                          # the GP prior the training datasets are sampled
     #   noise: {dist: log_uniform, low: 1.0e-4, high: 0.1}
     #   bias: {dist: uniform, low: 0.0, high: 1.0, zero_prob: 0.5}   # exactly 0 with probability 0.5
     # (`log_uniform` needs low > 0; `zero_prob` only for the scales that may be 0.)
-    noise: 0.01                 # (changed) observation noise variance; > 0
-    variance: 3.0               # (changed) variance of the linear (dot-product) part; >= 0
-    rbf_outputscale: 0.0        # (changed) RBF output scale; 0 = no RBF part
+    noise: 0.01                 # observation noise variance; > 0
+    linear_variance: 3.0        # variance of the slopes of the linear (dot-product) part; >= 0
+    rbf_outputscale: 0.0        # RBF output scale; 0 = no RBF part
     rbf_lengthscale: 0.1        # RBF lengthscale; must be > 0 if rbf_outputscale can be > 0
-    bias: 0.5                   # (changed) constant kernel offset (intercept variance); 0 = none
+    bias: 0.5                   # constant kernel offset (intercept variance); 0 = none
     periodic_outputscale: 0.0   # Exp-Sine-Squared output scale; 0 = no periodic part
     period: null                # period; required (> 0) if periodic_outputscale can be > 0
     periodic_lengthscale: null  # smoothness within a period (small = more harmonics); required like period
@@ -37,15 +36,15 @@ model:                          # the transformer (`src/transformer.py`)
   min_var: 1.0e-6               # lower bound of the predicted variance
 
 optim:
-  lr: 0.001                     # peak learning rate; null = heuristic `get_openai_lr(model)`
-  warmup_epochs: 5              # (changed) linear warm-up before the cosine decay
+  lr: 0.001                     # peak learning rate; null = heuristic `lr_from_model_size(model)`
+  warmup_epochs: 5              # linear warm-up before the cosine decay
   aggregate_k_gradients: 1      # gradient accumulation steps; must divide training.steps_per_epoch
 
 training:
-  epochs: 20                    # (changed)
+  epochs: 20                    # number of training epochs
   steps_per_epoch: 10           # optimizer steps (batches) per epoch; a new dataset batch is sampled every step
   batch_size: 1000              # datasets (sequences) per batch
-  bptt: 12                      # (changed) points per dataset (context + queries); >= 2
+  bptt: 12                      # points per dataset (context + queries); >= 2
   max_eval_pos: null            # context size is sampled from range(max_eval_pos); null = bptt; <= bptt
   eval_pos_sampling: weighted   # weighted | uniform distribution of the context size
   seed: null                    # null = random seed, chosen and recorded in the run folder
@@ -53,5 +52,5 @@ training:
   amp: false                    # bf16 mixed precision for the transformer (CUDA only); about 2x faster
   checkpoint_every: null        # save a checkpoint every n epochs; null = only the final model
   tensorboard: true             # write TensorBoard logs to <output_dir>/tensorboard
-  gp_benchmark: null            # exact-GP benchmark file, e.g. benchmarks/gp_benchmark_v1.npz; null = none
+  gp_benchmark: null            # exact-GP benchmark file, e.g. benchmarks/gp_benchmark_v2.npz; null = none
   gp_benchmark_every: null      # evaluate it every n epochs (and after the last); null = only after the last

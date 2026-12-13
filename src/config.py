@@ -41,7 +41,7 @@ class Distribution(_Config):
     (see `src.prior.sample_hyperparameters`). `log_uniform` is uniform in log space (requires `low > 0`).
     With `zero_prob > 0` the distribution is zero-inflated: the value is exactly 0 with probability
     `zero_prob`, otherwise drawn from `dist`. Useful for scales that switch kernel parts off for some datasets
-    (`variance`, `bias`, `rbf_outputscale`, `periodic_outputscale`); hyperparameters that must be > 0
+    (`linear_variance`, `bias`, `rbf_outputscale`, `periodic_outputscale`); hyperparameters that must be > 0
     (e.g. `noise`, lengthscales, `period`) reject it.
 
     YAML: `noise: {dist: log_uniform, low: 1.e-4, high: 0.1}`,
@@ -81,7 +81,7 @@ def _bounds(value):
 class GPHyperparameters(_Config):
     """Hyperparameters of the GP prior (see `src.prior.get_batch`). Each is a fixed number or a `Distribution`."""
     noise: Hyperparameter = .1  # observation noise variance; must be > 0
-    variance: Hyperparameter = .1  # variance of the linear (dot-product) part
+    linear_variance: Hyperparameter = .1  # variance of the slopes of the linear (dot-product) part
     rbf_outputscale: Hyperparameter = .1  # RBF output scale; 0 = no RBF part
     rbf_lengthscale: Hyperparameter | None = .1  # RBF lengthscale; required if rbf_outputscale can be > 0
     bias: Hyperparameter = 0.  # constant kernel offset (intercept variance); 0 = none
@@ -104,7 +104,8 @@ class GPHyperparameters(_Config):
         errors = []
         if low('noise') <= 0:
             errors.append('noise must be > 0')
-        errors += [f'{name} must be >= 0' for name in ('variance', 'rbf_outputscale', 'bias', 'periodic_outputscale')
+        errors += [f'{name} must be >= 0' for name in ('linear_variance', 'rbf_outputscale', 'bias',
+                                                       'periodic_outputscale')
                    if low(name) < 0]
         positive_if_needed('rbf_outputscale', ['rbf_lengthscale'])
         positive_if_needed('periodic_outputscale', ['period', 'periodic_lengthscale'])
@@ -156,7 +157,7 @@ class ModelConfig(_Config):
 
 
 class OptimConfig(_Config):
-    lr: Annotated[float, Field(gt=0)] | None = .001  # None = `get_openai_lr(model)`
+    lr: Annotated[float, Field(gt=0)] | None = .001  # None = `lr_from_model_size(model)`
     warmup_epochs: Annotated[int, Field(ge=0)] = 50
     aggregate_k_gradients: PositiveInt = 1
 

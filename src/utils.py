@@ -2,9 +2,10 @@
 
 Copied (and partly simplified) from github.com/automl/TransformersCanDoBayesianInference (Apache-2.0):
   - `utils.py`: `get_default_device`, `default_device`, `SeqBN`, `get_cosine_schedule_with_warmup`,
-    `get_openai_lr`, `get_weighted_single_eval_pos_sampler`, `get_uniform_single_eval_pos_sampler`
-  - `priors/prior.py`: `PriorDataLoader` (now removed; its interface is described in `get_batch_to_dataloader`)
-  - `priors/utils.py`: `get_batch_to_dataloader`
+    `get_openai_lr` (here `lr_from_model_size`), `get_weighted_single_eval_pos_sampler`,
+    `get_uniform_single_eval_pos_sampler`
+  - `priors/prior.py`: `PriorDataLoader` (now removed; its interface is described in `make_dataloader_class`)
+  - `priors/utils.py`: `get_batch_to_dataloader` (here `make_dataloader_class`)
 """
 import math
 import random
@@ -29,7 +30,7 @@ def get_cosine_schedule_with_warmup(optimizer, num_warmup_steps, num_training_st
     return LambdaLR(optimizer, lr_lambda, last_epoch)
 
 
-def get_openai_lr(transformer_model):
+def lr_from_model_size(transformer_model):
     """Heuristic maximum learning rate as a function of the number of parameters."""
     num_params = sum(p.numel() for p in transformer_model.parameters())
     return 0.003239 - 0.0001395 * math.log(num_params)
@@ -86,7 +87,7 @@ def get_default_device():
 default_device = get_default_device()
 
 
-def get_batch_to_dataloader(get_batch_method_):
+def make_dataloader_class(get_batch_method_):
     """Wrap a prior's `get_batch` function into a data loader class, as expected by `train.train`
     (argument `priordataloader_class`).
 
