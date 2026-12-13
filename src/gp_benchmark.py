@@ -21,8 +21,8 @@ averaged over query points and datasets:
   - `mean_z`:   RMS of (mean_pfn - mean_gp) / std_gp (error of the mean in units of the posterior std)
   - `log_var_ratio`: mean of log(var_pfn / var_gp) (> 0: the PFN is too uncertain, < 0: overconfident)
 
-    python -m src.gp_benchmark create --output benchmarks/gp_benchmark_v1.npz
-    python -m src.gp_benchmark create --output benchmarks/gp_benchmark_v1_len256.npz --seq_len 256 \
+    python -m src.gp_benchmark create --output benchmarks/gp_benchmark_v2.npz
+    python -m src.gp_benchmark create --output benchmarks/gp_benchmark_v2_len256.npz --seq_len 256 \
         --context_sizes 0 1 2 4 8 16 32 64 128 192 240
     python -m src.gp_benchmark evaluate --checkpoint outputs/my_run_1 [--output outputs/my_run_1/gp_benchmark.yaml]
 
@@ -57,7 +57,7 @@ from src.utils import default_device
 
 logger = logging.getLogger(__name__)
 
-VERSION = 1
+VERSION = 2  # 2: hyperparameter `variance` renamed to `linear_variance`
 SEQ_LEN = 64
 NUM_DATASETS = 256
 CONTEXT_SIZES = (0, 1, 2, 4, 8, 16, 32, 48)
@@ -66,21 +66,21 @@ TASKS = ('interpolation', 'forecast')
 
 # Fixed hyperparameters per subset (unspecified fields take the `GPHyperparameters` defaults); every subset is
 # generated once per task in `TASKS`. Changing these requires a new VERSION (and benchmark file).
-_NO_TREND = {'variance': 0., 'bias': 0.}
+_NO_TREND = {'linear_variance': 0., 'bias': 0.}
 SUBSETS = {
     'rbf_short': {**_NO_TREND, 'rbf_outputscale': 1., 'rbf_lengthscale': .05, 'noise': .01},
     'rbf_long': {**_NO_TREND, 'rbf_outputscale': 1., 'rbf_lengthscale': .5, 'noise': .01},
     'rbf_noisy': {**_NO_TREND, 'rbf_outputscale': 1., 'rbf_lengthscale': .15, 'noise': .1},
     'rbf_low_noise': {**_NO_TREND, 'rbf_outputscale': 1., 'rbf_lengthscale': .15, 'noise': 1e-4},
-    'linear': {'variance': 1., 'bias': 1., 'rbf_outputscale': 0., 'noise': .01},
-    'linear_rbf': {'variance': 1., 'bias': 1., 'rbf_outputscale': .25, 'rbf_lengthscale': .15, 'noise': .01},
+    'linear': {'linear_variance': 1., 'bias': 1., 'rbf_outputscale': 0., 'noise': .01},
+    'linear_rbf': {'linear_variance': 1., 'bias': 1., 'rbf_outputscale': .25, 'rbf_lengthscale': .15, 'noise': .01},
     'periodic': {**_NO_TREND, 'rbf_outputscale': 0., 'periodic_outputscale': 1., 'period': .2,
                  'periodic_lengthscale': 1., 'noise': .01},
-    'linear_periodic': {'variance': 1., 'bias': 1., 'rbf_outputscale': 0., 'periodic_outputscale': .5,
+    'linear_periodic': {'linear_variance': 1., 'bias': 1., 'rbf_outputscale': 0., 'periodic_outputscale': .5,
                         'period': .2, 'periodic_lengthscale': 1., 'noise': .01},
 }
 
-_KERNEL_ARGS = ('variance', 'rbf_outputscale', 'rbf_lengthscale', 'bias', 'periodic_outputscale', 'period',
+_KERNEL_ARGS = ('linear_variance', 'rbf_outputscale', 'rbf_lengthscale', 'bias', 'periodic_outputscale', 'period',
                 'periodic_lengthscale', 'periodic_decay')
 
 

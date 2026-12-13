@@ -44,7 +44,7 @@ class BaseTransformerModel(nn.Module):
         self.encoder = encoder
         self.y_encoder = y_encoder
         self.decoder = nn.Sequential(nn.Linear(ninp, nhid), nn.GELU(), nn.Linear(nhid, n_out))
-        self.input_ln = SeqBN(ninp) if input_normalization else None
+        self.input_norm = SeqBN(ninp) if input_normalization else None
         self.criterion = None  # set by subclasses
 
         self.init_weights()
@@ -54,13 +54,13 @@ class BaseTransformerModel(nn.Module):
         raise NotImplementedError
 
     @staticmethod
-    def generate_D_q_matrix(sz, query_size):
+    def context_attention_mask(seq_len, num_queries):
         """Attention mask: every position attends to all training (context) positions and to itself;
         query positions do not attend to each other. 0 = allowed, -inf = masked."""
-        train_size = sz - query_size
-        mask = torch.zeros(sz, sz) == 0
-        mask[:, train_size:].zero_()
-        mask |= torch.eye(sz) == 1
+        num_context = seq_len - num_queries
+        mask = torch.zeros(seq_len, seq_len) == 0
+        mask[:, num_context:].zero_()
+        mask |= torch.eye(seq_len) == 1
         mask = mask.float().masked_fill(mask == 0, float('-inf')).masked_fill(mask == 1, float(0.0))
         return mask
 
@@ -94,7 +94,7 @@ class BaseTransformerModel(nn.Module):
     def forward(self, src, src_mask=None, single_eval_pos=None, src_key_padding_mask=None):
         """
         :param src: tuple `(x, y)` with x: (seq_len, batch_size, num_features), y: (seq_len, batch_size)
-        :param src_mask: optional attention mask (seq_len, seq_len); defaults to `generate_D_q_matrix`
+        :param src_mask: optional attention mask (seq_len, seq_len); defaults to `context_attention_mask`
         :param single_eval_pos: number of training (context) positions; positions from here on are queries
         :param src_key_padding_mask: optional bool (batch_size, seq_len), True = padded position. Lets datasets
             with different numbers of context / query points share a batch (see `add_padding_to_mask`).
@@ -109,7 +109,7 @@ class BaseTransformerModel(nn.Module):
         dtype = x_src.dtype
 
         if src_mask is None:
-            src_mask = self.generate_D_q_matrix(len(x_src), len(x_src) - single_eval_pos).to(x_src.device)
+            src_mask = self.context_attention_mask(len(x_src), len(x_src) - single_eval_pos).to(x_src.device)
 
         if src_key_padding_mask is not None:
             assert src_key_padding_mask.dtype == torch.bool, 'src_key_padding_mask must be a bool tensor.'
@@ -123,8 +123,8 @@ class BaseTransformerModel(nn.Module):
         train_x = x_src[:single_eval_pos] + y_src[:single_eval_pos]
         src = torch.cat([train_x, x_src[single_eval_pos:]], 0)
 
-        if self.input_ln is not None:
-            src = self.input_ln(src)
+        if self.input_norm is not None:
+            src = self.input_norm(src)
 
         output = self.transformer_encoder(src, src_mask)
         # The (small) decoder and `postprocess` run in the input dtype even under autocast: bf16 has ~3 significant

@@ -18,7 +18,7 @@ prior:                          # the GP prior the training datasets are sampled
     #   bias: {dist: uniform, low: 0.0, high: 1.0, zero_prob: 0.5}   # exactly 0 with probability 0.5
     # (`log_uniform` needs low > 0; `zero_prob` only for the scales that may be 0.)
     noise: 0.01                 # (changed) observation noise variance; > 0
-    variance: 3.0               # (changed) variance of the linear (dot-product) part; >= 0
+    linear_variance: 3.0        # (changed) variance of the slopes of the linear (dot-product) part; >= 0
     rbf_outputscale: 0.0        # (changed) RBF output scale; 0 = no RBF part
     rbf_lengthscale: 0.1        # RBF lengthscale; must be > 0 if rbf_outputscale can be > 0
     bias: 0.5                   # (changed) constant kernel offset (intercept variance); 0 = none
@@ -37,7 +37,7 @@ model:                          # the transformer (`src/transformer.py`)
   min_var: 1.0e-6               # lower bound of the predicted variance
 
 optim:
-  lr: 0.001                     # peak learning rate; null = heuristic `get_openai_lr(model)`
+  lr: 0.001                     # peak learning rate; null = heuristic `lr_from_model_size(model)`
   warmup_epochs: 5              # (changed) linear warm-up before the cosine decay
   aggregate_k_gradients: 1      # gradient accumulation steps; must divide training.steps_per_epoch
 
@@ -53,5 +53,5 @@ training:
   amp: false                    # bf16 mixed precision for the transformer (CUDA only); about 2x faster
   checkpoint_every: null        # save a checkpoint every n epochs; null = only the final model
   tensorboard: true             # write TensorBoard logs to <output_dir>/tensorboard
-  gp_benchmark: null            # exact-GP benchmark file, e.g. benchmarks/gp_benchmark_v1.npz; null = none
+  gp_benchmark: null            # exact-GP benchmark file, e.g. benchmarks/gp_benchmark_v2.npz; null = none
   gp_benchmark_every: null      # evaluate it every n epochs (and after the last); null = only after the last

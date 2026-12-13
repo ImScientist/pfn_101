@@ -44,7 +44,7 @@ from src.transformer import GaussianTransformerModel
 from src.utils import (
     default_device,
     get_cosine_schedule_with_warmup,
-    get_openai_lr,
+    lr_from_model_size,
     get_uniform_single_eval_pos_sampler,
     get_weighted_single_eval_pos_sampler,
 )
@@ -186,7 +186,7 @@ def train(
 
     lr = o.lr
     if lr is None:
-        lr = get_openai_lr(model)
+        lr = lr_from_model_size(model)
         logger.info(f'Using OpenAI max lr of {lr}.')
 
     optimizer = torch.optim.Adam(model.parameters(), lr=lr)

@@ -98,7 +98,7 @@ are not checked on assignment. They are checked by `load_config`, `config_from_d
 |            | `dropout`               | 0.0       | In [0, 1).                                                                                                                                                                                                                              |
 |            | `input_normalization`   | false     | Batch-normalise the input tokens (`SeqBN`).                                                                                                                                                                                             |
 |            | `min_var`               | 1e-6      | Lower bound of the predicted variance.                                                                                                                                                                                                  |
-| `optim`    | `lr`                    | 0.001     | Adam learning rate (null = heuristic `get_openai_lr` based on the model size).                                                                                                                                                          |
+| `optim`    | `lr`                    | 0.001     | Adam learning rate (null = heuristic `lr_from_model_size` based on the model size).                                                                                                                                                          |
 |            | `warmup_epochs`         | 50        | Linear warm-up, then cosine decay (stepped once per epoch).                                                                                                                                                                             |
 |            | `aggregate_k_gradients` | 1         | Gradient accumulation over this many steps.                                                                                                                                                                                             |
 | `training` | `epochs`                | 200       |                                                                                                                                                                                                                                         |
@@ -112,7 +112,7 @@ are not checked on assignment. They are checked by `load_config`, `config_from_d
 |            | `amp`                   | false     | bf16 mixed precision (autocast) for the transformer in training steps; CUDA only (about 2x faster on an RTX 3090 for `bptt=256`). The decoder and the loss stay in float32, the benchmark evaluation runs in float32.                   |
 |            | `checkpoint_every`      | null      | Save `checkpoints/model_epoch_XXXX.pt` in the run folder every n epochs. null = `epochs`, i.e. only the final `model.pt`.                                                                                                               |
 |            | `tensorboard`           | true      | Write TensorBoard logs (losses, learning rate, config) to `<output_dir>/tensorboard/`.                                                                                                                                                  |
-|            | `gp_benchmark`          | null      | Path of an exact-GP benchmark file (e.g. `benchmarks/gp_benchmark_v1.npz`) evaluated during training; the results are logged (train.log) and written to TensorBoard. null = no evaluation.                                              |
+|            | `gp_benchmark`          | null      | Path of an exact-GP benchmark file (e.g. `benchmarks/gp_benchmark_v2.npz`) evaluated during training; the results are logged (train.log) and written to TensorBoard. null = no evaluation.                                              |
 |            | `gp_benchmark_every`    | null      | Evaluate `gp_benchmark` every n epochs and after the last epoch. null = `epochs`, i.e. only after the last epoch.                                                                                                                       |
 
 ### GP hyperparameters (`prior.hyperparameters`)
@@ -121,7 +121,7 @@ The kernel of the prior is
 
 ```
 k(x, x') = bias
-         + variance             * x^T x'                                           (random linear trend)
+         + linear_variance      * x^T x'                                           (random linear trend)
          + rbf_outputscale      * exp(-||x - x'||^2 / (2 rbf_lengthscale^2))       (smooth deviations)
          + periodic_outputscale * exp(-2 sum_i sin^2(pi |x_i - x'_i| / period) / periodic_lengthscale^2)
                                 * [exp(-||x - x'||^2 / (2 periodic_decay^2))]      (optional factor)
@@ -132,7 +132,7 @@ and `y = f(x) + eps` with `eps ~ N(0, noise)`. The GP has zero mean.
 | Field                  | Default | Meaning / constraint                                                                                                                                                                                         |
 |------------------------|---------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `noise`                | 0.1     | Observation noise variance; > 0.                                                                                                                                                                             |
-| `variance`             | 0.1     | Variance of the slopes of the linear part; >= 0.                                                                                                                                                             |
+| `linear_variance`      | 0.1     | Variance of the slopes of the linear part; >= 0.                                                                                                                                                             |
 | `bias`                 | 0       | Variance of the constant offset; >= 0 (0 = none).                                                                                                                                                            |
 | `rbf_outputscale`      | 0.1     | Amplitude² of the RBF part; >= 0 (0 = no RBF part).                                                                                                                                                          |
 | `rbf_lengthscale`      | 0.1     | > 0 if `rbf_outputscale` can be > 0.                                                                                                                                                                         |
@@ -148,11 +148,11 @@ context points. At the moment, only (zero-inflated) uniform and log-uniform dist
 ```yaml
 noise: { dist: log_uniform, low: 1.e-4, high: 0.1 }
 bias: { dist: uniform, low: 0.0, high: 1.0 }
-variance: { dist: log_uniform, low: 0.1, high: 10.0, zero_prob: 0.2 } # zero-inflated
+linear_variance: { dist: log_uniform, low: 0.1, high: 10.0, zero_prob: 0.2 } # zero-inflated
 ```
 
 With `zero_prob = p` the value is exactly 0 with probability `p`, and drawn from `dist` otherwise. This
-switches a kernel part off for a fraction of the datasets. It is allowed for `variance`, `bias`,
+switches a kernel part off for a fraction of the datasets. It is allowed for `linear_variance`, `bias`,
 `rbf_outputscale` and `periodic_outputscale`. Fields that must be positive (`noise`, lengthscales,
 `period`, `periodic_decay`) reject it.
 
@@ -176,7 +176,7 @@ docker run --rm \
 
 | Argument          | Default                          | Description                                                                                                               |
 |-------------------|----------------------------------|---------------------------------------------------------------------------------------------------------------------------|
-| `--output`        | `benchmarks/gp_benchmark_v1.npz` | Path of the benchmark file. Missing folders are created; an existing file is overwritten.                                 |
+| `--output`        | `benchmarks/gp_benchmark_v2.npz` | Path of the benchmark file. Missing folders are created; an existing file is overwritten.                                 |
 | `--seed`          | `0`                              | Random seed used to sample the datasets.                                                                                  |
 | `--seq_len`       | `64`                             | Points per sequence (context + queries).                                                                                  |
 | `--num_datasets`  | `256`                            | Sequences per subset (there are 16 subsets: 8 hyperparameter settings x 2 tasks).                                         |
@@ -199,12 +199,12 @@ The code started as a minimal, refactored subset of
 [automl/TransformersCanDoBayesianInference](https://github.com/automl/TransformersCanDoBayesianInference),
 which is licensed under the Apache License 2.0. This project is distributed under the same license.
 
-| File             | Origin                                                                                                      |
-|------------------|-------------------------------------------------------------------------------------------------------------|
-| `transformer.py` | Copied from the original `transformer.py` and modified (positional encodings removed, Gaussian head).       |
-| `train.py`       | Refactored from the original `train.py` (configs, run folders, checkpoints, resume, TensorBoard).           |
-| `utils.py`       | Parts copied and simplified from the original `utils.py` (LR schedule, `SeqBN`, `get_batch_to_dataloader`). |
-| `prior.py`       | New, but follows the `get_batch` interface of the original `priors/fast_gp.py`.                             |
+| File             | Origin                                                                                                                                    |
+|------------------|-------------------------------------------------------------------------------------------------------------------------------------------|
+| `transformer.py` | Copied from the original `transformer.py` and modified (positional encodings removed, Gaussian head).                                     |
+| `train.py`       | Refactored from the original `train.py` (configs, run folders, checkpoints, resume, TensorBoard).                                         |
+| `utils.py`       | Parts copied and simplified from the original `utils.py` (LR schedule, `SeqBN`, `get_batch_to_dataloader`, here `make_dataloader_class`). |
+| `prior.py`       | New, but follows the `get_batch` interface of the original `priors/fast_gp.py`.                                                           |
 
 Apache-2.0 obligations when redistributing: keep the license text (`LICENSE`), keep the attribution notes (this section
 and the module docstrings of the derived files) and state that the derived files were modified.

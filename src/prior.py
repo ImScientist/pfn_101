@@ -1,7 +1,7 @@
 """GP prior for training a PFN.
 
 `get_batch` / `DataLoader` sample datasets from a zero-mean GP with kernel
-`bias + variance * x^T x' + rbf_outputscale * RBF(rbf_lengthscale)
+`bias + linear_variance * x^T x' + rbf_outputscale * RBF(rbf_lengthscale)
  + periodic_outputscale * ExpSineSquared(period, periodic_lengthscale) [* RBF(periodic_decay)]`
 (random linear trend + optional smooth deviations + optional (locally) periodic component)
 and Gaussian observation noise. Every dataset can get its own hyperparameters drawn from a distribution
@@ -24,7 +24,7 @@ from statistics import NormalDist
 import torch
 from linear_operator.utils.cholesky import psd_safe_cholesky
 from src.config import Distribution, GPHyperparameters
-from src.utils import get_batch_to_dataloader, default_device
+from src.utils import make_dataloader_class, default_device
 
 
 def sample_hyperparameters(hyperparameters: GPHyperparameters, batch_size, device=None):
@@ -63,7 +63,7 @@ def _active(scale):
     return scale is not None and bool((scale > 0).any())
 
 
-def kernel_covariance(x, variance, rbf_outputscale=None, rbf_lengthscale=None, bias=None,
+def kernel_covariance(x, linear_variance, rbf_outputscale=None, rbf_lengthscale=None, bias=None,
                       periodic_outputscale=None, period=None, periodic_lengthscale=None,
                       periodic_decay=None):
     """Prior covariance (without noise) with a different set of hyperparameters per dataset.
@@ -71,7 +71,7 @@ def kernel_covariance(x, variance, rbf_outputscale=None, rbf_lengthscale=None, b
     `K_b = bias_b + variance_b * x_b x_b^T
            + rbf_outputscale_b * exp(-||x_b - x_b'||^2 / (2 * rbf_lengthscale_b^2))
            + periodic_outputscale_b * P_b(x, x') * D_b(x, x')`,
-    i.e. a random linear trend `c + w^T x` with `c ~ N(0, bias)`, `w ~ N(0, variance * I)` plus independent
+    i.e. a random linear trend `c + w^T x` with `c ~ N(0, bias)`, `w ~ N(0, linear_variance * I)` plus independent
     smooth RBF deviations plus an independent (locally) periodic component with
       - `P_b = exp(-2 * sum_i sin^2(pi * |x_i - x'_i| / period_b) / periodic_lengthscale_b^2)`
         (Exp-Sine-Squared, summed over features like gpytorch's `PeriodicKernel`, which keeps it PSD for
@@ -81,7 +81,7 @@ def kernel_covariance(x, variance, rbf_outputscale=None, rbf_lengthscale=None, b
         pattern change over distances of order `periodic_decay` (`None` = exactly periodic).
 
     :param x: inputs, shape (batch_size, n, num_features)
-    :param variance, rbf_*, bias, periodic_*, period: tensors of shape (batch_size,);
+    :param linear_variance, rbf_*, bias, periodic_*, period: tensors of shape (batch_size,);
         `rbf_outputscale`, `bias`, `periodic_outputscale` may be `None` (= 0), `periodic_decay` may be `None`
     :return: covariance matrices, shape (batch_size, n, n)
     """
@@ -92,7 +92,7 @@ def kernel_covariance(x, variance, rbf_outputscale=None, rbf_lengthscale=None, b
     active = _active
 
     # -> (batch_size, n, n)
-    covar = b(variance) * (x @ x.transpose(-1, -2))
+    covar = b(linear_variance) * (x @ x.transpose(-1, -2))
 
     if bias is not None:
         # -> (batch_size, n, n)
@@ -175,13 +175,13 @@ def periodic_fourier_coefficients(lengthscale, tol=1e-4):
     return c[:, :num_harmonics]
 
 
-def sample_basis_1d(x, variance, rbf_outputscale=None, rbf_lengthscale=None, bias=None,
+def sample_basis_1d(x, linear_variance, rbf_outputscale=None, rbf_lengthscale=None, bias=None,
                     periodic_outputscale=None, period=None, periodic_lengthscale=None,
                     periodic_decay=None, tol=1e-4):
     """Sample f(x) (without noise) of the `kernel_covariance` prior for `num_features == 1`, without
     building a covariance matrix: every kernel component is an independent random function
 
-      - linear:   `sqrt(variance) w x`, `w ~ N(0, 1)` (exact)
+      - linear:   `sqrt(linear_variance) w x`, `w ~ N(0, 1)` (exact)
       - bias:     `sqrt(bias) z`, `z ~ N(0, 1)` (exact)
       - RBF:      `sqrt(rbf_outputscale) phi @ beta`, `beta ~ N(0, I)`, `phi = rbf_basis_1d(x, rbf_lengthscale)`
       - periodic: `sqrt(periodic_outputscale) sum_k sqrt(c_k) (alpha_k cos(k theta) + beta_k sin(k theta))`,
@@ -202,8 +202,8 @@ def sample_basis_1d(x, variance, rbf_outputscale=None, rbf_lengthscale=None, bia
         return torch.randn(*shape, device=device, dtype=dtype)
 
     f = torch.zeros_like(x)
-    if variance is not None:
-        f = f + (variance.sqrt() * randn(batch_size))[:, None] * x
+    if linear_variance is not None:
+        f = f + (linear_variance.sqrt() * randn(batch_size))[:, None] * x
     if bias is not None:
         f = f + (bias.sqrt() * randn(batch_size))[:, None]
 
@@ -248,8 +248,8 @@ def get_batch(
 ):
     """Sample `batch_size` datasets from the GP prior (zero mean, kernel of `kernel_covariance`).
 
-    Every dataset gets its own hyperparameters (`noise`, `variance`, `rbf_outputscale`, `rbf_lengthscale`, `bias`,
-    `periodic_outputscale`, `period`, `periodic_lengthscale`, `periodic_decay`) drawn by
+    Every dataset gets its own hyperparameters (`noise`, `linear_variance`, `rbf_outputscale`, `rbf_lengthscale`,
+    `bias`, `periodic_outputscale`, `period`, `periodic_lengthscale`, `periodic_decay`) drawn by
     `sample_hyperparameters`, so a hyperparameter given as a distribution varies from dataset to dataset
     (fixed numbers reproduce a single GP prior).
 
@@ -292,7 +292,7 @@ def get_batch(
             x = torch.where(is_forecast[:, None, None], x.sort(dim=1).values, x)
 
     hp = sample_hyperparameters(hyperparameters, batch_size, device=device)
-    kernel_hp = (hp['variance'], hp['rbf_outputscale'], hp['rbf_lengthscale'], hp['bias'],
+    kernel_hp = (hp['linear_variance'], hp['rbf_outputscale'], hp['rbf_lengthscale'], hp['bias'],
                  hp['periodic_outputscale'], hp['period'], hp['periodic_lengthscale'], hp['periodic_decay'])
 
     if sampling_method == 'basis':
@@ -310,4 +310,4 @@ def get_batch(
     return x.transpose(0, 1), sample, sample  # x.shape = (T,B,H)
 
 
-DataLoader = get_batch_to_dataloader(get_batch)
+DataLoader = make_dataloader_class(get_batch)

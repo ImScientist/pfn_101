@@ -100,7 +100,7 @@ def generate_forecasting_data(num_series, min_context, max_context, horizon,
     return contexts, queries, targets
 
 
-def gaussian_metrics(predictions, targets):
+def nll_and_coverage(predictions, targets):
     """Mean Gaussian NLL and coverage of the central 90% interval over all query points."""
     mean = torch.cat([m for m, _ in predictions])
     var = torch.cat([v for _, v in predictions])
@@ -168,7 +168,7 @@ def main(argv=None):
     print(f'max |padded batch without mask - one by one| (mean): {max_diff_unmasked:.2e}')
 
     for name, predictions in [('padded + mask', batched), ('padded, no mask', unmasked)]:
-        nll, coverage = gaussian_metrics(predictions, targets)
+        nll, coverage = nll_and_coverage(predictions, targets)
         print(f'{name:16s} NLL {nll:7.3f} | 90% interval coverage {coverage:.3f}')
 
 
