@@ -21,7 +21,8 @@ Apache-2.0), restricted to 1D regression with Gaussian-process priors and a Gaus
 ## Quickstart
 
 One can train a PFN by using data generated from a Gaussian process with fixed kernel parameters. All available settings
-can be modified from a config file, like `configs/linear_gp.yaml` or `configs/gp_hyperprior.yaml` and, eventually, be overwritten with command line
+can be modified from a config file, like `configs/linear_gp.yaml` or `configs/gp_hyperprior.yaml` and, eventually, be
+overwritten with command line
 arguments as demonstrated in the example below where the training epochs were changed from 50 to 22:
 
 ```shell
@@ -31,12 +32,13 @@ docker run --rm --gpus all \
     -v "$PWD/configs:/app/configs:ro" \
     -v "$PWD/outputs:/app/outputs" \
     pfn-train src.train \
-      --config configs/linear_gp.yaml training.epochs=22 training.batch_size=500 \
+      --config configs/linear_gp.yaml training.epochs=22 training.batch_size=500 training.amp=false \
       --output_dir outputs/test_run
 ```
 
-The file `configs/linear_gp.yaml` is used to generate training data from a Gaussian process with fixed kernel. On the other hand, the `configs/gp_hyperprior.yaml` generates training data from a Gaussian process whose parameters vary from sample to sample within a predefined range.
-
+The file `configs/linear_gp.yaml` is used to generate training data from a Gaussian process with fixed kernel. On the
+other hand, the `configs/gp_hyperprior.yaml` generates training data from a Gaussian process whose parameters vary from
+sample to sample within a predefined range.
 
 To see the relevant training metrics through TensorBoard, execute:
 
@@ -101,7 +103,7 @@ are not checked on assignment. They are checked by `load_config`, `config_from_d
 |            | `dropout`               | 0.0       | In [0, 1).                                                                                                                                                                                                                              |
 |            | `input_normalization`   | false     | Batch-normalise the input tokens (`SeqBN`).                                                                                                                                                                                             |
 |            | `min_var`               | 1e-6      | Lower bound of the predicted variance.                                                                                                                                                                                                  |
-| `optim`    | `lr`                    | 0.001     | Adam learning rate (null = heuristic `lr_from_model_size` based on the model size).                                                                                                                                                          |
+| `optim`    | `lr`                    | 0.001     | Adam learning rate (null = heuristic `lr_from_model_size` based on the model size).                                                                                                                                                     |
 |            | `warmup_epochs`         | 50        | Linear warm-up, then cosine decay (stepped once per epoch).                                                                                                                                                                             |
 |            | `aggregate_k_gradients` | 1         | Gradient accumulation over this many steps.                                                                                                                                                                                             |
 | `training` | `epochs`                | 200       |                                                                                                                                                                                                                                         |
@@ -184,6 +186,27 @@ docker run --rm \
 | `--seq_len`       | `64`                             | Points per sequence (context + queries).                                                                                  |
 | `--num_datasets`  | `256`                            | Sequences per subset (there are 16 subsets: 8 hyperparameter settings x 2 tasks).                                         |
 | `--context_sizes` | `0 1 2 4 8 16 32 48`             | Space-separated context sizes, each in `[0, seq_len)`. Stored in the file and used by `evaluate` unless overridden there. |
+
+### Hyperparameter tuning with Optuna
+
+We need a benchmark dataset that can be used to compare the performance of the different models. First, we will
+tune the learning rate and batch size. After narrowing down these two parameters we start tuning the model size.
+To run the first task execute the following command:
+
+```shell
+# Use `--space configs/hpo/model_size.yaml` to tune the model size
+docker run --rm --gpus all \
+    -v "$PWD/configs:/app/configs:ro" \
+    -v "$PWD/benchmarks:/app/benchmarks:ro" \
+    -v "$PWD/outputs:/app/outputs" \
+    pfn-train src.hpo \
+    --study_dir outputs/hpo_run \
+    --config configs/gp_hyperprior.yaml \
+    --space configs/hpo/lr_batch_size.yaml \
+    --n_trials 2 \
+    training.gp_benchmark="benchmarks/gp/gp_benchmark_len256.npz" \
+    training.epochs=50
+```
 
 ### Resume training after an interruption
 

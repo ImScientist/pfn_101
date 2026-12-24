@@ -26,8 +26,13 @@ last epoch: noisy, but needs no benchmark). The same metric is reported to the p
 log, TensorBoard) but not `checkpoints/last.pt`.
 
 New study (writes <study_dir>/hpo.yaml):
-    python -m src.hpo --study_dir outputs/hpo_lr_bs --config configs/gp_hyperprior.yaml \\
-        --space configs/hpo/lr_batch_size.yaml --equal_datasets --enqueue_base --n_trials 20 training.epochs=30
+    python -m src.hpo \
+        --study_dir outputs/hpo_lr_bs \
+        --config configs/gp_hyperprior.yaml \
+        --space configs/hpo/lr_batch_size.yaml \
+        --equal_datasets \
+        --enqueue_base --n_trials 20 training.epochs=30
+
 Continue it (more trials, same settings; also several processes in parallel, e.g. one per GPU):
     python -m src.hpo --study_dir outputs/hpo_lr_bs --n_trials 20
 
