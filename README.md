@@ -21,7 +21,7 @@ Apache-2.0), restricted to 1D regression with Gaussian-process priors and a Gaus
 ## Quickstart
 
 One can train a PFN by using data generated from a Gaussian process with fixed kernel parameters. All available settings
-can be modified from a config file, like `configs/linear_gp.yaml` and, eventually, be overwritten with command line
+can be modified from a config file, like `configs/linear_gp.yaml` or `configs/gp_hyperprior.yaml` and, eventually, be overwritten with command line
 arguments as demonstrated in the example below where the training epochs were changed from 50 to 22:
 
 ```shell
@@ -31,9 +31,12 @@ docker run --rm --gpus all \
     -v "$PWD/configs:/app/configs:ro" \
     -v "$PWD/outputs:/app/outputs" \
     pfn-train src.train \
-      --config configs/linear_gp.yaml training.epochs=22 \
+      --config configs/linear_gp.yaml training.epochs=22 training.batch_size=500 \
       --output_dir outputs/test_run
 ```
+
+The file `configs/linear_gp.yaml` is used to generate training data from a Gaussian process with fixed kernel. On the other hand, the `configs/gp_hyperprior.yaml` generates training data from a Gaussian process whose parameters vary from sample to sample within a predefined range.
+
 
 To see the relevant training metrics through TensorBoard, execute:
 
