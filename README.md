@@ -210,9 +210,6 @@ Apache-2.0 obligations when redistributing: keep the license text (`LICENSE`), k
 and the module docstrings of the derived files) and state that the derived files were modified.
 The original repository has no NOTICE file, so there is no NOTICE to carry over.
 
-The M4 data downloaded by `download_m4.py` are not part of this project; they come from
-[Mcompetitions/M4-methods](https://github.com/Mcompetitions/M4-methods) and keep that repository's terms.
-
 If you use this code, please cite the original paper:
 
 ```bibtex
