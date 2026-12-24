@@ -206,6 +206,11 @@ docker run --rm --gpus all \
     --n_trials 2 \
     training.gp_benchmark="benchmarks/gp/gp_benchmark_len256.npz" \
     training.epochs=50
+
+
+# Compare all trials in TensorBoard
+# Check the HPARAMS tab in http://localhost:6006
+tensorboard --logdir outputs/hpo_run
 ```
 
 ### Resume training after an interruption
