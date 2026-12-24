@@ -1,0 +1,5 @@
+# Search space for src/hpo.py: {dotted config key: distribution} (see the docstring of src/hpo.py).
+# Learning rate and batch size together (the best lr grows with the batch size); best used with --equal_datasets,
+# so every trial sees as many datasets as the base config.
+optim.lr: { type: float, low: 1.e-4, high: 3.e-3, log: true }
+training.batch_size: { type: categorical, choices: [250, 500, 1000, 1500] }
