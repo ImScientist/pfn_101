@@ -28,7 +28,7 @@ prior:
 
 model:
   emsize: 128  # must be divisible by nhead
-  nhid: 256  # null = 2 * emsize
+  nhid: null  # null = 2 * emsize
   nlayers: 4
   nhead: 4
   dropout: 0.0  # in [0, 1)

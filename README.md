@@ -49,6 +49,8 @@ tensorboard --logdir outputs/test_run/tensorboard   # a single run
 To run a Jupyter Notebook, execute:
 
 ```shell
+mkdir -p notebooks
+
 docker run --rm -it --gpus all \
     -v "$PWD/configs:/app/configs:ro" \
     -v "$PWD/outputs:/app/outputs" \
@@ -102,7 +104,7 @@ tune the learning rate and batch size. After narrowing down these two parameters
 To run the first task execute the following command:
 
 ```shell
-docker run --rm --gpus all \ 
+docker run --rm --gpus all \
     -v "$PWD/configs:/app/configs:ro" \
     -v "$PWD/benchmarks:/app/benchmarks:ro" \
     -v "$PWD/outputs:/app/outputs" \
@@ -121,7 +123,7 @@ docker run --rm --gpus all \
 tensorboard --logdir outputs/hpo_run
 ```
 
-- The option `--equal_datasets modifies` modifies the `steps_per_epoch` (the number of batches per epoch) such that all
+- The option `--equal_datasets` modifies the `steps_per_epoch` (the number of batches per epoch) such that all
   candidates see the same number of training datasets. For example, higher `batch_size` leads to a lower
   `steps_per_epoch`.
 - To tune the model size use `--space configs/hpo/model_size.yaml` and a different value for `--study_dir`.
@@ -157,7 +159,7 @@ are not checked on assignment. They are checked by `load_config`, `config_from_d
 | `prior`    | `num_features`          | 1         | Dimension of `x`.                                                                                                                                                                                                                       |
 |            | `equidistant_x`         | false     | `x` on an equidistant grid in [0, 1] instead of uniform random; requires `num_features == 1`.                                                                                                                                           |
 |            | `device`                | null      | Device for sampling the prior (null = automatic).                                                                                                                                                                                       |
-|            | `sampling_method`       | auto      | `basis` (only `num_features == 1`; fast, see below), `cholesky` (exact, any `num_features`), `auto` = `basis` if `num_features == 1`, else `cholesky`.                                                                                  |
+|            | `sampling_method`       | auto      | `basis` (only for `num_features == 1`), `cholesky` (exact, any `num_features`), `auto` = `basis` if `num_features == 1`, else `cholesky`.                                                                                  |
 |            | `basis_tol`             | 1e-4      | Accuracy of the `basis` method, in [1e-6, 0.1].                                                                                                                                                                                         |
 |            | `forecast_prob`         | 0         | Fraction of datasets whose `x` is sorted, so that the context holds the smallest and the queries the largest `x` (forecasting instead of interpolation); requires `num_features == 1`; no effect with `equidistant_x` (already sorted). |
 |            | `hyperparameters`       | see below | GP hyperparameters.                                                                                                                                                                                                                     |
