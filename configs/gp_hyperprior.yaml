@@ -28,7 +28,7 @@ prior:
 
 model:
   emsize: 128  # must be divisible by nhead
-  nhid: 256  # null = 2 * emsize
+  nhid: null  # null = 2 * emsize
   nlayers: 4
   nhead: 4
   dropout: 0.0  # in [0, 1)
@@ -47,7 +47,7 @@ training:
   amp: true  # bf16 mixed precision for the transformer (CUDA only); about 2x faster
   checkpoint_every: 50  # save checkpoints/model_epoch_XXXX.pt every n epochs; null = epochs (only model.pt)
   tensorboard: true  # write TensorBoard logs to <output_dir>/tensorboard
-  gp_benchmark: benchmarks/gp/gp_benchmark_len256.npz  # exact-GP benchmark logged during training; null = none
+  gp_benchmark: null  # exact-GP benchmark logged during training; null = none
   gp_benchmark_every: 5  # evaluate gp_benchmark every n epochs and after the last; null = only after the last
 
 optim:

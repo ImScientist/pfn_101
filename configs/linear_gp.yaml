@@ -41,7 +41,7 @@ optim:
   aggregate_k_gradients: 1      # gradient accumulation steps; must divide training.steps_per_epoch
 
 training:
-  epochs: 20                    # number of training epochs
+  epochs: 50                    # number of training epochs
   steps_per_epoch: 10           # optimizer steps (batches) per epoch; a new dataset batch is sampled every step
   batch_size: 1000              # datasets (sequences) per batch
   bptt: 12                      # points per dataset (context + queries); >= 2

@@ -10,20 +10,19 @@ Apache-2.0), restricted to 1D regression with Gaussian-process priors and a Gaus
 ## Table of contents
 
 - [Quickstart](#quickstart)
+- [Create a benchmark dataset](#create-a-benchmark-dataset)
+- [Hyperparameter tuning with Optuna](#hyperparameter-tuning-with-optuna)
 - [Configuration](#configuration)
     - [Sections](#sections)
     - [GP hyperparameters](#gp-hyperparameters-priorhyperparameters)
-- [Additional information](#additional-information)
-    - [Create a benchmark dataset](#create-a-benchmark-dataset)
-    - [Resume training after an interruption](#resume-training-after-an-interruption)
 - [Origin, license and citation](#origin-license-and-citation)
 
 ## Quickstart
 
 One can train a PFN by using data generated from a Gaussian process with fixed kernel parameters. All available settings
-can be modified from a config file, like `configs/linear_gp.yaml` or `configs/gp_hyperprior.yaml` and, eventually, be
+can be modified from a config file, like `configs/linear_gp.yaml` or `configs/gp_hyperprior.yaml` and, optionally be
 overwritten with command line
-arguments as demonstrated in the example below where the training epochs were changed from 50 to 22:
+arguments as demonstrated in the example below where the training epochs were changed from 50 to 20:
 
 ```shell
 docker buildx build --platform linux/amd64 -t pfn-train .
@@ -32,7 +31,7 @@ docker run --rm --gpus all \
     -v "$PWD/configs:/app/configs:ro" \
     -v "$PWD/outputs:/app/outputs" \
     pfn-train src.train \
-      --config configs/linear_gp.yaml training.epochs=22 training.batch_size=500 training.amp=false \
+      --config configs/linear_gp.yaml training.epochs=20 training.batch_size=500 training.amp=false \
       --output_dir outputs/test_run
 ```
 
@@ -43,13 +42,15 @@ sample to sample within a predefined range.
 To see the relevant training metrics through TensorBoard, execute:
 
 ```shell
-tensorboard --logdir outputs                    # all runs; open http://localhost:6006
-tensorboard --logdir outputs/run5/tensorboard   # a single run
+tensorboard --logdir outputs                        # all runs; open http://localhost:6006
+tensorboard --logdir outputs/test_run/tensorboard   # a single run
 ```
 
 To run a Jupyter Notebook, execute:
 
 ```shell
+mkdir -p notebooks
+
 docker run --rm -it --gpus all \
     -v "$PWD/configs:/app/configs:ro" \
     -v "$PWD/outputs:/app/outputs" \
@@ -60,6 +61,73 @@ docker run --rm -it --gpus all \
     --entrypoint jupyter \
     pfn-train notebook --ip=0.0.0.0 --port=8888 --no-browser --notebook-dir=/app
 ```
+
+To resume a training after an interruption execute:
+
+```shell
+docker run --rm --gpus all \
+    -v "$PWD/configs:/app/configs:ro" \
+    -v "$PWD/benchmarks:/app/benchmarks:ro" \
+    -v "$PWD/outputs:/app/outputs" \
+    pfn-train src.train \
+    --resume outputs/test_run
+```
+
+## Create a benchmark dataset
+
+One can create a benchmark dataset that can be used to evaluate the model performance during training or to compare
+models. To use the benchmark during training update the `training.gp_benchmark` and `training.gp_benchmark_every`
+elements in the config file.
+
+```shell
+# Create a benchmark dataset
+docker run --rm \
+    -v "$PWD/benchmarks:/app/benchmarks" \
+    pfn-train src.gp_benchmark create \
+    --output benchmarks/gp/gp_benchmark_len256.npz \
+    --seq_len 256 \
+    --context_sizes 0 1 2 4 8 16 32 64 128 192 240
+```
+
+| Argument          | Default                          | Description                                                                                                               |
+|-------------------|----------------------------------|---------------------------------------------------------------------------------------------------------------------------|
+| `--output`        | `benchmarks/gp_benchmark_v2.npz` | Path of the benchmark file. Missing folders are created; an existing file is overwritten.                                 |
+| `--seed`          | `0`                              | Random seed used to sample the datasets.                                                                                  |
+| `--seq_len`       | `64`                             | Points per sequence (context + queries).                                                                                  |
+| `--num_datasets`  | `256`                            | Sequences per subset (there are 16 subsets: 8 hyperparameter settings x 2 tasks).                                         |
+| `--context_sizes` | `0 1 2 4 8 16 32 48`             | Space-separated context sizes, each in `[0, seq_len)`. Stored in the file and used by `evaluate` unless overridden there. |
+
+## Hyperparameter tuning with Optuna
+
+We need a benchmark dataset that can be used to compare the performance of the different models. First, we will
+tune the learning rate and batch size. After narrowing down these two parameters we start tuning the model size.
+To run the first task execute the following command:
+
+```shell
+docker run --rm --gpus all \
+    -v "$PWD/configs:/app/configs:ro" \
+    -v "$PWD/benchmarks:/app/benchmarks:ro" \
+    -v "$PWD/outputs:/app/outputs" \
+    pfn-train src.hpo \
+    --study_dir outputs/hpo_run \
+    --config configs/gp_hyperprior.yaml \
+    --space configs/hpo/lr_batch_size.yaml \
+    --n_trials 20 \
+    --equal_datasets \
+    training.batch_size=1000 \
+    training.gp_benchmark="benchmarks/gp/gp_benchmark_len256.npz" \
+    training.epochs=50
+
+
+# Compare all trials in TensorBoard
+# Check the HPARAMS tab in http://localhost:6006
+tensorboard --logdir outputs/hpo_run
+```
+
+- The option `--equal_datasets` modifies the `steps_per_epoch` (the number of batches per epoch) such that all
+  candidates see the same number of training datasets. For example, higher `batch_size` leads to a lower
+  `steps_per_epoch`.
+- To tune the model size use `--space configs/hpo/model_size.yaml` and a different value for `--study_dir`.
 
 ## Configuration
 
@@ -92,7 +160,7 @@ are not checked on assignment. They are checked by `load_config`, `config_from_d
 | `prior`    | `num_features`          | 1         | Dimension of `x`.                                                                                                                                                                                                                       |
 |            | `equidistant_x`         | false     | `x` on an equidistant grid in [0, 1] instead of uniform random; requires `num_features == 1`.                                                                                                                                           |
 |            | `device`                | null      | Device for sampling the prior (null = automatic).                                                                                                                                                                                       |
-|            | `sampling_method`       | auto      | `basis` (only `num_features == 1`; fast, see below), `cholesky` (exact, any `num_features`), `auto` = `basis` if `num_features == 1`, else `cholesky`.                                                                                  |
+|            | `sampling_method`       | auto      | `basis` (only for `num_features == 1`), `cholesky` (exact, any `num_features`), `auto` = `basis` if `num_features == 1`, else `cholesky`.                                                                                  |
 |            | `basis_tol`             | 1e-4      | Accuracy of the `basis` method, in [1e-6, 0.1].                                                                                                                                                                                         |
 |            | `forecast_prob`         | 0         | Fraction of datasets whose `x` is sorted, so that the context holds the smallest and the queries the largest `x` (forecasting instead of interpolation); requires `num_features == 1`; no effect with `equidistant_x` (already sorted). |
 |            | `hyperparameters`       | see below | GP hyperparameters.                                                                                                                                                                                                                     |
@@ -160,69 +228,6 @@ With `zero_prob = p` the value is exactly 0 with probability `p`, and drawn from
 switches a kernel part off for a fraction of the datasets. It is allowed for `linear_variance`, `bias`,
 `rbf_outputscale` and `periodic_outputscale`. Fields that must be positive (`noise`, lengthscales,
 `period`, `periodic_decay`) reject it.
-
-## Additional information
-
-### Create a benchmark dataset
-
-One can create a benchmark dataset that can be used to evaluate the model performance during training or to compare
-models. To use the benchmark during training update the `training.gp_benchmark` and `training.gp_benchmark_every`
-elements in the config file.
-
-```shell
-# Create a benchmark dataset
-docker run --rm \
-    -v "$PWD/benchmarks:/app/benchmarks" \
-    pfn-train src.gp_benchmark create \
-    --output benchmarks/gp/gp_benchmark_len256.npz \
-    --seq_len 256 \
-    --context_sizes 0 1 2 4 8 16 32 64 128 192 240
-```
-
-| Argument          | Default                          | Description                                                                                                               |
-|-------------------|----------------------------------|---------------------------------------------------------------------------------------------------------------------------|
-| `--output`        | `benchmarks/gp_benchmark_v2.npz` | Path of the benchmark file. Missing folders are created; an existing file is overwritten.                                 |
-| `--seed`          | `0`                              | Random seed used to sample the datasets.                                                                                  |
-| `--seq_len`       | `64`                             | Points per sequence (context + queries).                                                                                  |
-| `--num_datasets`  | `256`                            | Sequences per subset (there are 16 subsets: 8 hyperparameter settings x 2 tasks).                                         |
-| `--context_sizes` | `0 1 2 4 8 16 32 48`             | Space-separated context sizes, each in `[0, seq_len)`. Stored in the file and used by `evaluate` unless overridden there. |
-
-### Hyperparameter tuning with Optuna
-
-We need a benchmark dataset that can be used to compare the performance of the different models. First, we will
-tune the learning rate and batch size. After narrowing down these two parameters we start tuning the model size.
-To run the first task execute the following command:
-
-```shell
-# Use `--space configs/hpo/model_size.yaml` to tune the model size
-docker run --rm --gpus all \
-    -v "$PWD/configs:/app/configs:ro" \
-    -v "$PWD/benchmarks:/app/benchmarks:ro" \
-    -v "$PWD/outputs:/app/outputs" \
-    pfn-train src.hpo \
-    --study_dir outputs/hpo_run \
-    --config configs/gp_hyperprior.yaml \
-    --space configs/hpo/lr_batch_size.yaml \
-    --n_trials 2 \
-    training.gp_benchmark="benchmarks/gp/gp_benchmark_len256.npz" \
-    training.epochs=50
-
-
-# Compare all trials in TensorBoard
-# Check the HPARAMS tab in http://localhost:6006
-tensorboard --logdir outputs/hpo_run
-```
-
-### Resume training after an interruption
-
-```shell
-docker run --rm --gpus all \
-    -v "$PWD/configs:/app/configs:ro" \
-    -v "$PWD/benchmarks:/app/benchmarks:ro" \
-    -v "$PWD/outputs:/app/outputs" \
-    pfn-train src.train \
-    --resume outputs/run1
-```
 
 ## Origin, license and citation
 
