@@ -114,6 +114,7 @@ docker run --rm --gpus all \
     --space configs/hpo/lr_batch_size.yaml \
     --n_trials 20 \
     --equal_datasets \
+    training.batch_size=1000 \
     training.gp_benchmark="benchmarks/gp/gp_benchmark_len256.npz" \
     training.epochs=50
 
