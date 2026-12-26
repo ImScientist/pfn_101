@@ -36,21 +36,22 @@ def lr_from_model_size(transformer_model):
     return 0.003239 - 0.0001395 * math.log(num_params)
 
 
-def get_weighted_single_eval_pos_sampler(max_len):
+def get_weighted_single_eval_pos_sampler(max_len, min_len=0):
     """
-    Sampler for `single_eval_pos` in `range(max_len)`; position i has weight 1 / (max_len - i), so
+    Sampler for `single_eval_pos` in `range(min_len, max_len)`; position i has weight 1 / (max_len - i), so
     long contexts are sampled more often. At most `max_len` - 1 examples are shown to the Transformer.
     :return: Sampler that can be fed to `train()` as `single_eval_pos_gen`.
     """
-    return lambda: random.choices(range(max_len), [1 / (max_len - i) for i in range(max_len)])[0]
+    positions = range(min_len, max_len)
+    return lambda: random.choices(positions, [1 / (max_len - i) for i in positions])[0]
 
 
-def get_uniform_single_eval_pos_sampler(max_len):
+def get_uniform_single_eval_pos_sampler(max_len, min_len=0):
     """
-    Sampler for `single_eval_pos`, uniform in `range(max_len)`.
+    Sampler for `single_eval_pos`, uniform in `range(min_len, max_len)`.
     :return: Sampler that can be fed to `train()` as `single_eval_pos_gen`.
     """
-    return lambda: random.choices(range(max_len))[0]
+    return lambda: random.choices(range(min_len, max_len))[0]
 
 
 class SeqBN(nn.Module):

@@ -40,7 +40,8 @@ training:
   epochs: 50
   steps_per_epoch: 100  # must be divisible by optim.aggregate_k_gradients
   batch_size: 1000
-  max_eval_pos: null  # single_eval_pos is sampled from range(max_eval_pos); null = bptt
+  min_eval_pos: 3  # smallest context size in training; gp_benchmark skips smaller ones; 0 = also train without context
+  max_eval_pos: null  # single_eval_pos is sampled from range(min_eval_pos, max_eval_pos); null = bptt
   eval_pos_sampling: weighted  # weighted | uniform
   seed: null  # null = random seed (chosen and recorded by train)
   device: null  # device for the model; null = default device (CUDA, MPS, then CPU)

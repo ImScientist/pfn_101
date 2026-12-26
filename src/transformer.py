@@ -118,8 +118,11 @@ class BaseTransformerModel(nn.Module):
             nhead = self.transformer_encoder.layers[0].self_attn.num_heads
             src_mask = self.add_padding_to_mask(src_mask, src_key_padding_mask.to(src_mask.device), nhead)
 
-        x_src = self.encoder(x_src)
-        y_src = self.y_encoder(y_src.unsqueeze(-1))
+        # The embeddings run in float32 even under autocast: bf16 would round the raw x and y (x in [0.5, 1] to steps of
+        # 0.004), which is too coarse for short periods and low noise.
+        with torch.autocast(device_type=x_src.device.type, enabled=False):
+            x_src = self.encoder(x_src)
+            y_src = self.y_encoder(y_src.unsqueeze(-1))
         train_x = x_src[:single_eval_pos] + y_src[:single_eval_pos]
         src = torch.cat([train_x, x_src[single_eval_pos:]], 0)
 

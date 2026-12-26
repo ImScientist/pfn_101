@@ -86,8 +86,11 @@ docker run --rm \
     pfn-train src.gp_benchmark create \
     --output benchmarks/gp/gp_benchmark_len256.npz \
     --seq_len 256 \
-    --context_sizes 0 1 2 4 8 16 32 64 128 192 240
+    --context_sizes 4 8 16 32 64 128 192 240
 ```
+
+During training, context sizes smaller than `training.min_eval_pos` are skipped, so an older benchmark file that
+contains them can still be used.
 
 | Argument          | Default                          | Description                                                                                                               |
 |-------------------|----------------------------------|---------------------------------------------------------------------------------------------------------------------------|
@@ -178,11 +181,12 @@ are not checked on assignment. They are checked by `load_config`, `config_from_d
 |            | `steps_per_epoch`       | 10        | Batches per epoch (each is freshly sampled from the prior).                                                                                                                                                                             |
 |            | `batch_size`            | 1000      | Datasets (sequences) per batch.                                                                                                                                                                                                         |
 |            | `bptt`                  | 10        | Sequence length = number of context + query points per dataset; >= 2.                                                                                                                                                                   |
-|            | `max_eval_pos`          | null      | `single_eval_pos` is drawn from `range(max_eval_pos)` (null = `bptt`).                                                                                                                                                                  |
+|            | `min_eval_pos`          | 0         | Smallest context size used in training (`single_eval_pos`). `gp_benchmark` skips smaller context sizes during training.                                                                                                                 |
+|            | `max_eval_pos`          | null      | `single_eval_pos` is drawn from `range(min_eval_pos, max_eval_pos)` (null = `bptt`).                                                                                                                                                    |
 |            | `eval_pos_sampling`     | weighted  | `weighted`: position `i` has weight `1 / (max_eval_pos - i)`, so every query point is equally likely to be seen with any context size. `uniform`: all positions equally likely.                                                         |
 |            | `seed`                  | null      | null = a random seed is drawn and written into the saved config.                                                                                                                                                                        |
 |            | `device`                | null      | Device for the model (null = automatic).                                                                                                                                                                                                |
-|            | `amp`                   | false     | bf16 mixed precision (autocast) for the transformer in training steps; CUDA only (about 2x faster on an RTX 3090 for `bptt=256`). The decoder and the loss stay in float32, the benchmark evaluation runs in float32.                   |
+|            | `amp`                   | false     | bf16 mixed precision (autocast) for the transformer in training steps; CUDA only (about 2x faster on an RTX 3090 for `bptt=256`). The embeddings, the decoder and the loss stay in float32, the benchmark evaluation runs in float32.                   |
 |            | `checkpoint_every`      | null      | Save `checkpoints/model_epoch_XXXX.pt` in the run folder every n epochs. null = `epochs`, i.e. only the final `model.pt`.                                                                                                               |
 |            | `tensorboard`           | true      | Write TensorBoard logs (losses, learning rate, config) to `<output_dir>/tensorboard/`.                                                                                                                                                  |
 |            | `gp_benchmark`          | null      | Path of an exact-GP benchmark file (e.g. `benchmarks/gp_benchmark_v2.npz`) evaluated during training; the results are logged (train.log) and written to TensorBoard. null = no evaluation.                                              |
