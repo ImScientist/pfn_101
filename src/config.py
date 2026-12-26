@@ -171,8 +171,8 @@ class TrainingConfig(_Config):
     eval_pos_sampling: Literal['weighted', 'uniform'] = 'weighted'
     seed: int | None = None  # None = random seed, chosen and recorded by `train`
     device: str | None = None  # device for the model; None = `default_device` (CUDA, MPS, then CPU)
-    # bf16 mixed precision (autocast) for the transformer in training steps; CUDA only. The decoder and the loss
-    # stay in float32; the benchmark evaluation always runs in float32.
+    # bf16 mixed precision (autocast) for the transformer in training steps; CUDA only. The embeddings, the decoder
+    # and the loss stay in float32; the benchmark evaluation always runs in float32.
     amp: bool = False
     # Save an intermediate checkpoint every n epochs; None = epochs, i.e. only the final model
     checkpoint_every: PositiveInt | None = None
