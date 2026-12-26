@@ -21,13 +21,14 @@ averaged over query points and datasets:
   - `mean_z`:   RMS of (mean_pfn - mean_gp) / std_gp (error of the mean in units of the posterior std)
   - `log_var_ratio`: mean of log(var_pfn / var_gp) (> 0: the PFN is too uncertain, < 0: overconfident)
 
-    python -m src.gp_benchmark create --output benchmarks/gp_benchmark_v2.npz
+    python -m src.gp_benchmark create --output benchmarks/gp_benchmark_v2.npz --context_sizes 4 8 16 32 48
     python -m src.gp_benchmark create --output benchmarks/gp_benchmark_v2_len256.npz --seq_len 256 \
-        --context_sizes 0 1 2 4 8 16 32 64 128 192 240
+        --context_sizes 4 8 16 32 64 128 192 240
     python -m src.gp_benchmark evaluate --checkpoint outputs/my_run_1 [--output outputs/my_run_1/gp_benchmark.yaml]
 
 During training, `training.gp_benchmark=FILE` (see `src/train.py`) evaluates the benchmark every
 `training.gp_benchmark_every` epochs and logs the results (`summarize`, per subset, per context size) to TensorBoard.
+Context sizes below `training.min_eval_pos` are skipped.
 
 The hyperparameters of `SUBSETS` lie inside the ranges of `configs/gp_hyperprior.yaml`; a model trained on a
 narrower prior can only be expected to do well on the subsets its prior covers.
@@ -232,13 +233,18 @@ class PreparedBenchmark:
         return self._model_inputs[device]
 
 
-def prepare(benchmark_path, context_sizes=None):
+def prepare(benchmark_path, context_sizes=None, min_context_size=0):
     """Load a benchmark file and compute the exact GP posterior predictive (float64, CPU) for every subset and
     context size (default: those stored in the file). Pass the result to `evaluate` instead of the path to avoid
-    recomputing it."""
+    recomputing it.
+
+    :param min_context_size: smaller context sizes are skipped (training passes `training.min_eval_pos`)
+    """
 
     metadata, data = load_benchmark(benchmark_path)
-    context_sizes = list(context_sizes or metadata['context_sizes'])
+    context_sizes = [n for n in context_sizes or metadata['context_sizes'] if n >= min_context_size]
+    if not context_sizes:
+        raise ValueError(f'{benchmark_path} has no context size >= {min_context_size}')
     check_context_sizes(context_sizes, metadata['seq_len'])
     subsets = {}
     for key, (x, y) in data.items():

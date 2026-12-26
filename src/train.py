@@ -159,8 +159,10 @@ def train(
             raise FileNotFoundError(f'training.gp_benchmark: no such file: {t.gp_benchmark}')
         # The exact GP part does not depend on the model: computed once here, reused in every evaluation.
         before_prepare = time.time()
-        benchmark = gp_benchmark.prepare(t.gp_benchmark)
-        logger.info(f'Prepared gp_benchmark in {time.time() - before_prepare:.1f}s')
+        # Context sizes that never occur in training (< min_eval_pos) are skipped.
+        benchmark = gp_benchmark.prepare(t.gp_benchmark, min_context_size=t.min_eval_pos)
+        logger.info(f'Prepared gp_benchmark in {time.time() - before_prepare:.1f}s '
+                    f'(context sizes {benchmark.context_sizes})')
         benchmark_seq_len = benchmark.metadata['seq_len']
         if t.bptt < benchmark_seq_len:
             logger.warning(f'training.bptt={t.bptt} < {benchmark_seq_len} (gp_benchmark seq_len); the benchmark '
@@ -172,7 +174,7 @@ def train(
     aggregate_k_gradients = o.aggregate_k_gradients
     get_sampler = {'weighted': get_weighted_single_eval_pos_sampler,
                    'uniform': get_uniform_single_eval_pos_sampler}[t.eval_pos_sampling]
-    single_eval_pos_gen = get_sampler(t.max_eval_pos or bptt)
+    single_eval_pos_gen = get_sampler(t.max_eval_pos or bptt, t.min_eval_pos)
 
     # All fields of `PriorConfig` (shallow: `hyperparameters` stays a `GPHyperparameters`); device None = default
     dl = priordataloader_class(
@@ -215,7 +217,8 @@ def train(
 
         for batch, ((x, y), targets) in enumerate(dl):
             single_eval_pos = single_eval_pos_gen()
-            assert 0 <= single_eval_pos < bptt, f'single_eval_pos must be in [0, {bptt}), got {single_eval_pos}.'
+            assert t.min_eval_pos <= single_eval_pos < bptt, \
+                f'single_eval_pos must be in [{t.min_eval_pos}, {bptt}), got {single_eval_pos}.'
 
             # each (bptt - single_eval_pos, batch_size); float32 also with amp (the decoder runs in float32)
             with torch.autocast(device_type=torch.device(device).type, dtype=torch.bfloat16, enabled=t.amp):

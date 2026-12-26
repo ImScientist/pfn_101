@@ -45,7 +45,8 @@ training:
   steps_per_epoch: 10           # optimizer steps (batches) per epoch; a new dataset batch is sampled every step
   batch_size: 1000              # datasets (sequences) per batch
   bptt: 12                      # points per dataset (context + queries); >= 2
-  max_eval_pos: null            # context size is sampled from range(max_eval_pos); null = bptt; <= bptt
+  min_eval_pos: 3               # smallest context size; gp_benchmark skips smaller ones; < max_eval_pos
+  max_eval_pos: null            # context size is sampled from range(min_eval_pos, max_eval_pos); null = bptt; <= bptt
   eval_pos_sampling: weighted   # weighted | uniform distribution of the context size
   seed: null                    # null = random seed, chosen and recorded in the run folder
   device: null                  # device for the model; null = CUDA, MPS, then CPU

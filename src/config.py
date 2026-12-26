@@ -167,7 +167,10 @@ class TrainingConfig(_Config):
     steps_per_epoch: PositiveInt = 10
     batch_size: PositiveInt = 1000
     bptt: Annotated[int, Field(ge=2)] = 10  # sequence length (training + query points) of each sampled dataset
-    max_eval_pos: PositiveInt | None = None  # single_eval_pos is sampled from range(max_eval_pos); None = bptt
+    # The context size (single_eval_pos) is sampled from range(min_eval_pos, max_eval_pos); max_eval_pos None = bptt.
+    # The gp_benchmark evaluation during training skips context sizes < min_eval_pos.
+    min_eval_pos: Annotated[int, Field(ge=0)] = 0
+    max_eval_pos: PositiveInt | None = None
     eval_pos_sampling: Literal['weighted', 'uniform'] = 'weighted'
     seed: int | None = None  # None = random seed, chosen and recorded by `train`
     device: str | None = None  # device for the model; None = `default_device` (CUDA, MPS, then CPU)
@@ -186,6 +189,9 @@ class TrainingConfig(_Config):
     def _check(self) -> Self:
         if self.max_eval_pos is not None and self.max_eval_pos > self.bptt:
             raise ValueError(f'max_eval_pos must be <= bptt={self.bptt}, got {self.max_eval_pos}')
+        if self.min_eval_pos >= (self.max_eval_pos or self.bptt):
+            raise ValueError(f'min_eval_pos must be < {self.max_eval_pos or self.bptt} '
+                             f'(max_eval_pos, or bptt if null), got {self.min_eval_pos}')
         return self
 
 
