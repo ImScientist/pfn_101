@@ -170,6 +170,10 @@ class BetaBinomialNLLLoss(nn.Module):
     with `lbeta(a, b) = lgamma(a) + lgamma(b) - lgamma(a + b)`.
     Called as `criterion(alpha, beta, target, total_count)`; all arguments broadcast against each other,
     `target` (k) and `total_count` (n) may be float tensors holding integer values with `0 <= k <= n`.
+
+    Computed and returned in float64: for large `alpha + beta` the `lgamma` terms are large and nearly cancel, which
+    loses too many digits in float32. Gradients are converted back to the dtype of `alpha` and `beta` by autograd.
+    Not supported on MPS (no float64).
     """
 
     @staticmethod
@@ -177,6 +181,7 @@ class BetaBinomialNLLLoss(nn.Module):
         return torch.lgamma(a) + torch.lgamma(b) - torch.lgamma(a + b)
 
     def forward(self, alpha, beta, target, total_count):
+        alpha, beta = alpha.double(), beta.double()
         k = torch.as_tensor(target, dtype=alpha.dtype, device=alpha.device)
         n = torch.as_tensor(total_count, dtype=alpha.dtype, device=alpha.device)
         log_binom = torch.lgamma(n + 1) - torch.lgamma(k + 1) - torch.lgamma(n - k + 1)
@@ -187,8 +192,11 @@ class BetaBinomialNLLLoss(nn.Module):
 class BetaBinomialTransformerModel(BaseTransformerModel):
     """PFN predicting a Beta-Binomial distribution `BetaBinomial(n, alpha, beta)` for every query point.
 
-    The decoder produces two raw values per query point, mapped to the concentrations via
-    `alpha = softplus(raw_0) + min_concentration`, `beta = softplus(raw_1) + min_concentration`.
+    The decoder produces two raw values per query point: `logit(p)` of the mean success probability
+    `p = alpha / (alpha + beta)` and `log(v)` of the total concentration `v = alpha + beta` (the certainty about p),
+    mapped to `alpha = v * p + min_concentration`, `beta = v * (1 - p) + min_concentration`.
+    `log(v)` is clamped to [-5, 12] (v in about [0.007, 160000]): `exp` cannot overflow, and v stays finite for purely
+    binomial data, where the loss favours v -> infinity. Outside these bounds the gradient w.r.t. `log(v)` is 0.
     The number of trials `n` is not predicted; it is passed to the loss together with the target.
 
     :param min_concentration: lower bound added to alpha and beta for numerical stability
@@ -204,6 +212,8 @@ class BetaBinomialTransformerModel(BaseTransformerModel):
 
     def postprocess(self, output):
         """:return: `(alpha, beta)`, each of shape (num_queries, batch_size)"""
-        alpha = nn.functional.softplus(output[..., 0]) + self.min_concentration
-        beta = nn.functional.softplus(output[..., 1]) + self.min_concentration
+        logit_p = output[..., 0]
+        v = torch.exp(output[..., 1].clamp(-5., 12.))
+        alpha = v * torch.sigmoid(logit_p) + self.min_concentration
+        beta = v * torch.sigmoid(-logit_p) + self.min_concentration  # more accurate than 1 - p for p close to 1
         return alpha, beta
